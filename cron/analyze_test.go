@@ -157,7 +157,7 @@ func TestDSTWarningsCoverListedRuns(t *testing.T) {
 // about (here 2028-03-12 02:30, after the listed 01:30).
 func TestDSTWindowEndsAtLastListedRun(t *testing.T) {
 	r := Analyze("CRON_TZ=America/Los_Angeles 30 1,2 * 3 SUN#2", "", 2, 0, Rules{}, now).Result
-	want := "02:30 on 2027-03-14 does not exist in America/Los_Angeles; that run is skipped"
+	want := "02:30 on 2027-03-14 does not exist in America/Los_Angeles; it runs at 03:30"
 	if len(r.Warnings) != 1 || r.Warnings[0].Message != want {
 		t.Errorf("runs %v: got %+v; want only %q", r.NextRuns, r.Warnings, want)
 	}
@@ -230,8 +230,8 @@ func TestReviewFocusEdges(t *testing.T) {
 		}
 	}
 	for _, tt := range []struct{ expr, msg string }{
-		{"CRON_TZ=Australia/Lord_Howe 15 2 * * *", "02:15 on 2027-10-03 does not exist in Australia/Lord_Howe; that run is skipped"},
-		{"CRON_TZ=America/Santiago 30 0 * * *", "00:30 on 2027-09-05 does not exist in America/Santiago; that run is skipped"},
+		{"CRON_TZ=Australia/Lord_Howe 15 2 * * *", "02:15 on 2027-10-03 does not exist in Australia/Lord_Howe; it runs at 02:45"},
+		{"CRON_TZ=America/Santiago 30 0 * * *", "00:30 on 2027-09-05 does not exist in America/Santiago; it runs at 01:30"},
 	} {
 		if r := Analyze(tt.expr, "", 3, 0, Rules{}, now).Result; len(r.Warnings) == 0 {
 			t.Fatalf("%q: no warnings", tt.expr)
@@ -241,8 +241,8 @@ func TestReviewFocusEdges(t *testing.T) {
 	}
 }
 
-// Matches go-cron's runner (cron.go isDSTFallBackDuplicate): a run is dropped
-// only when it repeats the wall time of the last run kept.
+// When the clocks go back, a repeated time runs once, unless the schedule also
+// runs one repeat length earlier or later, as an hourly one does.
 func TestFallbackDuplicates(t *testing.T) {
 	nextNow := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 
@@ -278,7 +278,7 @@ func TestFallbackDuplicates(t *testing.T) {
 		}
 	}
 
-	// next 5: Nov 1 08:00Z, 08:30Z, 09:00Z, 09:30Z, Nov 2 09:00Z
+	// next 5: Nov 1 08:00Z, 08:30Z, Nov 2 09:00Z, 09:30Z, Nov 3 09:00Z
 	r = Analyze("CRON_TZ=America/Los_Angeles 0,30 1 * * *", "", 5, 0, Rules{}, nextNow).Result
 	if len(r.NextRuns) != 5 {
 		t.Fatalf("multi: got %d runs, want 5", len(r.NextRuns))
@@ -286,9 +286,9 @@ func TestFallbackDuplicates(t *testing.T) {
 	expectedMulti := []time.Time{
 		time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC),
 		time.Date(2026, 11, 1, 8, 30, 0, 0, time.UTC),
-		time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC),
-		time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC),
 		time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC),
+		time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC),
+		time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC),
 	}
 	for i, exp := range expectedMulti {
 		if !r.NextRuns[i].Equal(exp) {
@@ -303,9 +303,9 @@ func TestDSTSkippedMessages(t *testing.T) {
 	for _, tt := range []struct{ expr, msg string }{
 		{"CRON_TZ=America/Los_Angeles 30 2 * * *", "02:30 on 2027-03-14 does not exist in America/Los_Angeles; it runs at 03:30"},
 		{"CRON_TZ=America/Los_Angeles 30 2,3 * * *", "02:30 on 2027-03-14 does not exist in America/Los_Angeles; that run is skipped"},
-		{"CRON_TZ=Australia/Lord_Howe 15 2,3 * * *", "02:15 on 2027-10-03 does not exist in Australia/Lord_Howe; that run is skipped"},
+		{"CRON_TZ=Australia/Lord_Howe 15 2,3 * * *", "02:15 on 2027-10-03 does not exist in Australia/Lord_Howe; it runs at 02:45"},
 		{"CRON_TZ=Australia/Lord_Howe 15,45 2 * * *", "02:15 on 2027-10-03 does not exist in Australia/Lord_Howe; that run is skipped"},
-		{"CRON_TZ=America/Santiago 30 0,6 * * *", "00:30 on 2027-09-05 does not exist in America/Santiago; that run is skipped"},
+		{"CRON_TZ=America/Santiago 30 0,6 * * *", "00:30 on 2027-09-05 does not exist in America/Santiago; it runs at 01:30"},
 		{"CRON_TZ=America/Santiago 30 0,1 * * *", "00:30 on 2027-09-05 does not exist in America/Santiago; that run is skipped"},
 	} {
 		r := Analyze(tt.expr, "", 3, 0, Rules{}, now).Result
@@ -321,7 +321,8 @@ func TestDSTSkippedMessages(t *testing.T) {
 func TestDSTRepeatedMessages(t *testing.T) {
 	for _, tt := range []struct{ expr, msg string }{
 		{"CRON_TZ=America/Los_Angeles 30 1 * * *", "01:30 on 2026-11-01 happens twice in America/Los_Angeles; it runs once"},
-		{"CRON_TZ=America/Los_Angeles 0,30 1 * * *", "01:00 on 2026-11-01 happens twice in America/Los_Angeles; it runs twice"},
+		{"CRON_TZ=America/Los_Angeles 0,30 1 * * *", "01:00 on 2026-11-01 happens twice in America/Los_Angeles; it runs once"},
+		{"CRON_TZ=America/Los_Angeles 30 1,2 * * *", "01:30 on 2026-11-01 happens twice in America/Los_Angeles; it runs twice"},
 	} {
 		r := Analyze(tt.expr, "", 3, 0, Rules{}, now).Result
 		if len(r.Warnings) == 0 {
@@ -398,8 +399,7 @@ func checkRuns(t *testing.T, name string, got []time.Time, want []time.Time) {
 	}
 }
 
-// 5-minute runs in the repeated hour: 08:00Z..09:55Z, none dropped, and the
-// window size must not change which instants appear.
+// 5-minute runs in the repeated hour: each time runs once, 08:00Z..08:55Z.
 func TestFallbackFiveMinuteRuns(t *testing.T) {
 	const expr = "CRON_TZ=America/Los_Angeles */5 1 * * *"
 	nextNow := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
@@ -407,29 +407,23 @@ func TestFallbackFiveMinuteRuns(t *testing.T) {
 	if len(r.NextRuns) != 30 {
 		t.Fatalf("next: %d runs", len(r.NextRuns))
 	}
-	for i := 0; i < 24; i++ {
+	for i := range 12 {
 		want := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC).Add(time.Duration(i) * 5 * time.Minute)
 		if !r.NextRuns[i].Equal(want) {
 			t.Errorf("next[%d]: got %v, want %v", i, r.NextRuns[i].UTC(), want)
 		}
 	}
-	if want := time.Date(2026, 11, 2, 9, 25, 0, 0, time.UTC); !r.NextRuns[29].Equal(want) {
-		t.Errorf("next[29]: got %v, want %v", r.NextRuns[29].UTC(), want)
+	if want := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC); !r.NextRuns[12].Equal(want) {
+		t.Errorf("next[12]: got %v, want %v", r.NextRuns[12].UTC(), want)
 	}
 
 	prevNow := time.Date(2026, 11, 1, 11, 0, 0, 0, time.UTC)
 	r = Analyze(expr, "", 0, 3, Rules{}, prevNow).Result
 	checkRuns(t, "prev3", r.PrevRuns, []time.Time{
-		time.Date(2026, 11, 1, 9, 55, 0, 0, time.UTC),
-		time.Date(2026, 11, 1, 9, 50, 0, 0, time.UTC),
-		time.Date(2026, 11, 1, 9, 45, 0, 0, time.UTC),
+		time.Date(2026, 11, 1, 8, 55, 0, 0, time.UTC),
+		time.Date(2026, 11, 1, 8, 50, 0, 0, time.UTC),
+		time.Date(2026, 11, 1, 8, 45, 0, 0, time.UTC),
 	})
-	r = Analyze(expr, "", 0, 24, Rules{}, prevNow).Result
-	var all []time.Time
-	for i := 0; i < 24; i++ {
-		all = append(all, time.Date(2026, 11, 1, 9, 55, 0, 0, time.UTC).Add(-time.Duration(i)*5*time.Minute))
-	}
-	checkRuns(t, "prev24", r.PrevRuns, all)
 }
 
 // The 09:30Z run is the skipped duplicate, so it is not a previous run.
