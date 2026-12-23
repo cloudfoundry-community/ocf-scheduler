@@ -95,29 +95,81 @@ func (service *RunService) Execute(services *core.Services, execution *core.Exec
 			)
 		} else {
 			service.storeTaskGUID(services, execution, task.GUID, tag)
-
-			task, err = service.waitForTask(services, task)
-			switch {
-			case errors.Is(err, errTaskNeverStarted):
-				message, finished := service.cancelUnstartedTask(services, job, task, tag)
-				if finished != nil {
-					service.finalizeTask(services, execution, job, finished)
-				} else {
-					service.qq(services, execution, tag, message)
-				}
-			case err != nil:
-				// There is no task to finalize, so the failure is the outcome.
-				service.handleTaskFailure(services, execution, job, err)
-			default:
-				services.Logger.Info(tag, fmt.Sprintf("task state before finalization: %s", task.State))
-
-				service.finalizeTask(services, execution, job, task)
-			}
+			service.followTask(services, execution, job, task, tag)
 		}
 
 		finishmsg := fmt.Sprintf("Finishing job %s (%s)", job.Name, job.GUID)
 		services.Logger.Info(tag, finishmsg)
 	})
+}
+
+// followTask waits for task to end and records its outcome on execution.
+func (service *RunService) followTask(services *core.Services, execution *core.Execution, job *core.Job, task *resource.Task, tag string) {
+	task, err := service.waitForTask(services, task)
+	switch {
+	case errors.Is(err, errTaskNeverStarted):
+		message, finished := service.cancelUnstartedTask(services, job, task, tag)
+		if finished != nil {
+			service.finalizeTask(services, execution, job, finished)
+		} else {
+			service.qq(services, execution, tag, message)
+		}
+	case err != nil:
+		// There is no task to finalize, so the failure is the outcome.
+		service.handleTaskFailure(services, execution, job, err)
+	default:
+		services.Logger.Info(tag, fmt.Sprintf("task state before finalization: %s", task.State))
+
+		service.finalizeTask(services, execution, job, task)
+	}
+}
+
+// Settle gives an outcome to the runs that were PENDING when the scheduler
+// last stopped. A run with a task gets the outcome of that task. Any other run
+// fails and is not started again, because it may have done its work already.
+//
+// Call Settle before any new run starts. It takes for granted that no other
+// scheduler works on the same database, as that one's runs would fail here.
+func (service *RunService) Settle(services *core.Services, pending []*core.Execution) {
+	tag := "cf-run-service"
+
+	for _, execution := range pending {
+		if execution.TaskGUID == "" {
+			services.Logger.Warn(tag, fmt.Sprintf("failing execution %s of %s %s, which the scheduler was working on when it stopped", execution.GUID, execution.RefType, execution.RefGUID))
+			execution.Message = "the scheduler stopped during this run, so its outcome is not known"
+			if execution.ExecutionStartTime.IsZero() {
+				execution.Message = "the scheduler stopped before this run started, so it did not run"
+			}
+			if _, err := services.Executions.Fail(execution); err != nil {
+				services.Logger.Error(tag, fmt.Sprintf("could not fail execution %s, so it stays PENDING: %v", execution.GUID, err))
+			}
+			continue
+		}
+
+		services.Workers.Submit(func() {
+			defer core.RecoverRun(services, execution, tag)
+
+			job, err := services.Jobs.Get(execution.RefGUID)
+			if err != nil {
+				// The job was deleted. Only messages use the rest of it.
+				job = &core.Job{GUID: execution.RefGUID}
+			}
+
+			services.Logger.Info(tag, fmt.Sprintf("following task %s of job %s (%s) again", execution.TaskGUID, job.Name, job.GUID))
+			task, err := service.client.GetTask(context.Background(), execution.TaskGUID)
+			if resource.IsResourceNotFoundError(err) {
+				service.handleTaskFailure(services, execution, job, err)
+				return
+			}
+			if err != nil {
+				// Cloud Controller may be restarting too, so ask once more
+				// after the usual wait.
+				services.Logger.Warn(tag, fmt.Sprintf("cannot get task %s, retrying: %v", execution.TaskGUID, err))
+				task = &resource.Task{State: "PENDING", Resource: resource.Resource{GUID: execution.TaskGUID}}
+			}
+			service.followTask(services, execution, job, task, tag)
+		})
+	}
 }
 
 // storeTaskGUID records the task GUID on the execution, retrying with
