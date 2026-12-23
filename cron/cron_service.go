@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,7 +124,7 @@ func (service *CronService) Add(runnable core.Runnable) error {
 		service.log.Warn("cron-service", fmt.Sprintf("schedule %s (%s): %s", schedule.GUID, schedule.Expression, finding.Message))
 	}
 
-	process := func() {
+	process := func(ctx context.Context) {
 		tag := "cron-service"
 
 		if runnable.Job() != nil {
@@ -150,7 +151,8 @@ func (service *CronService) Add(runnable core.Runnable) error {
 			service.log.Info(tag, message)
 		}
 
-		runnable.Run()
+		run, _ := cron.RunInfoFromContext(ctx)
+		runnable.Run(run.ScheduledTime)
 	}
 
 	service.locker.Lock()
@@ -163,7 +165,7 @@ func (service *CronService) Add(runnable core.Runnable) error {
 		delete(service.mapping, schedule.GUID)
 	}
 
-	id, err := service.ScheduleJob(analysis.Schedule, cron.FuncJob(process))
+	id, err := service.ScheduleJob(analysis.Schedule, cron.FuncJobWithContext(process))
 	if err != nil {
 		return err
 	}
