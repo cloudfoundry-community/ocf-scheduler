@@ -131,7 +131,7 @@ func TestCallService_Persist(t *testing.T) {
 		Cleaner.Acquire("calls")
 
 		guid, _ := core.GenGUID()
-		dummyCall(&core.Call{GUID: guid, Name: name})
+		dummyCall(&core.Call{GUID: guid, Name: name, AppGUID: candidate.AppGUID})
 
 		actual, err := service.Persist(candidate)
 
