@@ -13,3 +13,4 @@ resources:
     access_token: (( grab meta.github.access_token ))
     repository:   (( concat meta.github.owner "/" meta.github.repo ))
     base_branch:  (( grab meta.github.branch ))
+    disable_forks: true
