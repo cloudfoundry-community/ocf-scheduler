@@ -55,13 +55,7 @@ func Analyze(expression, key string, next, prev int, rules Rules, now time.Time)
 	}
 	sched, err := cron.FullParser().WithHashKey(key).Parse(expression)
 	if err != nil {
-		pe := spec.Diagnose(expression, err)
-		f := core.Finding{Code: "parse_error", Message: pe.Message(), Field: pe.Field,
-			Value: pe.Value, ValidRange: pe.ValidRange}
-		if pe.Offset >= 0 {
-			f.Offset = &pe.Offset
-		}
-		r.Errors = append(r.Errors, f)
+		r.Errors = parseFindings(err)
 		r.Description, _ = spec.Describe(expression)
 		return Analysis{Result: r}
 	}
