@@ -59,6 +59,9 @@ type CronService struct {
 	log     core.LogService
 	rules   Rules
 	mapping map[string]cron.EntryID
+	// due holds the times each job and call has run, so that schedules of one
+	// job that are due together run it once.
+	due cron.Locker
 	// locker guards mapping, which HTTP handlers and the service broker
 	// change concurrently.
 	locker sync.Mutex
@@ -102,7 +105,19 @@ func NewCronService(log core.LogService, rules Rules) *CronService {
 		log:     log,
 		rules:   rules,
 		mapping: make(map[string]cron.EntryID),
+		due:     cron.NewMemoryLocker(nil),
 	}
+}
+
+// cronLog passes go-cron's messages to the scheduler's log.
+type cronLog struct{ core.LogService }
+
+func (log cronLog) Info(message string, details ...any) {
+	log.LogService.Info("cron-service", fmt.Sprintf("%s %v", message, details))
+}
+
+func (log cronLog) Error(err error, message string, details ...any) {
+	log.LogService.Error("cron-service", fmt.Sprintf("%s: %v %v", message, err, details))
 }
 
 // Add registers the runnable's schedule. Only a parse failure stops it, and
@@ -165,7 +180,8 @@ func (service *CronService) Add(runnable core.Runnable) error {
 		delete(service.mapping, schedule.GUID)
 	}
 
-	id, err := service.ScheduleJob(analysis.Schedule, cron.FuncJobWithContext(process))
+	once := cron.SkipDuplicateRuns(service.due, schedule.RefType+":"+schedule.RefGUID, 5*time.Minute, cronLog{service.log})
+	id, err := service.ScheduleJob(analysis.Schedule, once(cron.FuncJobWithContext(process)))
 	if err != nil {
 		return err
 	}

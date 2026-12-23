@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +58,59 @@ func TestRunsGetTheTimeTheyWereDue(t *testing.T) {
 	want := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 	if len(run.due) != 1 || !run.due[0].Equal(want) {
 		t.Errorf("runs were due at %v, want one at %v", run.due, want)
+	}
+}
+
+// skipLog counts the skipped runs it is told about.
+type skipLog struct {
+	core.LogService
+	skips atomic.Int32
+}
+
+func (log *skipLog) Info(tag, message string) {
+	if strings.HasPrefix(message, "skip ") {
+		log.skips.Add(1)
+	}
+	log.LogService.Info(tag, message)
+}
+
+// Two schedules of one job or call that are due together run it once. Any
+// other job, or a call with the job's GUID, still runs.
+func TestCoincidingSchedulesRunOnce(t *testing.T) {
+	for _, tt := range []struct {
+		refType, refGUID string
+		runs             int
+	}{
+		{"job", "a", 3},
+		{"job", "b", 4},
+		{"call", "a", 4},
+	} {
+		t.Run(tt.refType+" "+tt.refGUID, func(t *testing.T) {
+			log := &skipLog{LogService: logger.New()}
+			service := NewCronService(log, Rules{})
+			clock := onFakeClock(service, time.Date(2026, 10, 5, 8, 0, 0, 0, time.UTC))
+			first := &recordingRun{stubRun: stubRun{&core.Schedule{GUID: "s1", RefType: "job", RefGUID: "a", Expression: "CRON_TZ=UTC 0 9,10 * * *"}}}
+			second := &recordingRun{stubRun: stubRun{&core.Schedule{GUID: "s2", RefType: tt.refType, RefGUID: tt.refGUID, Expression: "CRON_TZ=UTC 0 9,11 * * *"}}}
+			for _, run := range []core.Runnable{first, second} {
+				if err := service.Add(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			service.Start()
+			for range 4 {
+				clock.BlockUntil(1)
+				clock.Advance(time.Hour)
+			}
+			clock.BlockUntil(1)
+			<-service.Stop().Done()
+
+			if runs := len(first.due) + len(second.due); runs != tt.runs {
+				t.Errorf("%d runs, want %d: %v and %v", runs, tt.runs, first.due, second.due)
+			}
+			if skips := int(log.skips.Load()); skips != 4-tt.runs {
+				t.Errorf("logged %d skipped runs, want %d", skips, 4-tt.runs)
+			}
+		})
 	}
 }
 
