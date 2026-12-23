@@ -105,7 +105,9 @@ scheduler immediately.
 | `UAA_ENDPOINT` | Yes | | UAA server URL, with the same rules |
 | `CLIENT_ID` | Yes | | UAA client ID |
 | `CLIENT_SECRET` | Yes | | UAA client secret |
-| `SCHEDULER_PORT` | No | `8000` | HTTP listen port |
+| `SCHEDULER_PORT` | No | `8000` | Listen port, for HTTPS when a certificate is set and for HTTP otherwise |
+| `SCHEDULER_TLS_CERT_FILE` | No | | PEM file with the certificate to serve the API with, followed by any intermediate certificates |
+| `SCHEDULER_TLS_KEY_FILE` | With the certificate | | PEM file with the certificate's private key |
 | `SCHEDULER_WORKERS` | No | `20` | Worker pool size (minimum 10); values below 10 or non-numeric values log a warning and fall back to 20 |
 | `SCHEDULER_SKIP_SSL_VALIDATION` | No | `false` | Doesn't verify the certificates of the CF API and UAA when it is `true`. Scheduled calls always verify theirs. Any value that isn't a boolean stops startup |
 | `LOG_LEVEL` | No | `info` | Log level (see below) |
@@ -116,6 +118,8 @@ scheduler immediately.
 | `SCHEDULER_BROKER_REQUIRE_BINDING` | No | `false` | Refuses to create or run jobs, calls, and schedules for an app that isn't bound, when it is `true` |
 
 The scheduler verifies the certificates of the CF API and UAA, and stops at startup when it can't verify the CF API's. When it can't verify UAA's, it starts, but it answers every request with 401 and logs why. To trust a private CA on Linux, put its PEM file in a directory that the scheduler can read, and add that directory to `SSL_CERT_DIR`, such as `SSL_CERT_DIR=/etc/ssl/certs:/etc/scheduler/certs`. Scheduled calls trust that CA as well.
+
+With a certificate and its key, the scheduler serves its API over TLS 1.2 or newer only, and refuses plain HTTP requests. It stops at startup when only one of them is set, or when they don't belong together. It reads them at startup, so restart it after you renew them. Without them it serves plain HTTP and logs a warning, because the router then sends users' tokens and the broker password over the network unencrypted.
 
 The scheduler refuses to start when the broker settings don't fit together. That happens when `SCHEDULER_BROKER_ENABLED` is `true` and the username, password, or API URL is missing, when the password is shorter than 16 characters, when the username starts or ends with whitespace, when the API URL isn't an absolute `http` or `https` URL, when a boolean setting holds anything other than a boolean, and when `SCHEDULER_BROKER_REQUIRE_BINDING` is `true` while the broker is off. The startup log names the broker user, the API URL, and the `require_binding` setting, and it never prints the password.
 

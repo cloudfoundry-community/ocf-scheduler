@@ -2,11 +2,16 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	stdlog "log"
+	"net"
 	nethttp "net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +292,134 @@ func TestOpenDatabaseKeepsThePasswordOutOfTheError(t *testing.T) {
 			t.Fatalf("%s gave %v", good, err)
 		}
 		db.Close()
+	}
+}
+
+func tlsEnv(certFile, keyFile string) func(string) string {
+	return func(name string) string {
+		return map[string]string{
+			"SCHEDULER_TLS_CERT_FILE": certFile,
+			"SCHEDULER_TLS_KEY_FILE":  keyFile,
+		}[name]
+	}
+}
+
+// writePair writes the certificate and key of a test server to files, and
+// returns a client that trusts the certificate.
+func writePair(t *testing.T) (certFile, keyFile string, client *nethttp.Client) {
+	t.Helper()
+	server := httptest.NewTLSServer(nil)
+	t.Cleanup(server.Close)
+
+	key, err := x509.MarshalPKCS8PrivateKey(server.TLS.Certificates[0].PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certFile, keyFile = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	for file, block := range map[string]*pem.Block{
+		certFile: {Type: "CERTIFICATE", Bytes: server.Certificate().Raw},
+		keyFile:  {Type: "PRIVATE KEY", Bytes: key},
+	} {
+		if err := os.WriteFile(file, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return certFile, keyFile, server.Client()
+}
+
+func startServing(t *testing.T, config *tls.Config) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &nethttp.Server{
+		ErrorLog: stdlog.New(io.Discard, "", 0), // refused handshakes
+		Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+			_, _ = w.Write([]byte("the API"))
+		}),
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = serve(server, listener, config) }()
+	return listener.Addr().String()
+}
+
+func get(t *testing.T, client *nethttp.Client, url string) (int, string) {
+	t.Helper()
+	response, err := client.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, string(body)
+}
+
+// With a certificate the port answers over TLS only: a plain request must not
+// reach the API, or a token could still cross the network unencrypted.
+func TestServeWithACertificateRefusesPlainRequests(t *testing.T) {
+	certFile, keyFile, client := writePair(t)
+	config, err := serverTLS(tlsEnv(certFile, keyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := startServing(t, config)
+
+	if status, body := get(t, client, "https://"+address); status != nethttp.StatusOK || body != "the API" {
+		t.Errorf("a TLS request got %d %q", status, body)
+	}
+	if status, body := get(t, client, "http://"+address); status != nethttp.StatusBadRequest || strings.Contains(body, "the API") {
+		t.Errorf("a plain request got %d %q, want 400", status, body)
+	}
+	// The server's time limits do not cover a stalled HTTP/2 connection.
+	conn, err := tls.Dial("tcp", address, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2", "http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if got := conn.ConnectionState().NegotiatedProtocol; got != "http/1.1" {
+		t.Errorf("the server chose %q, want http/1.1", got)
+	}
+
+	if config.MinVersion != tls.VersionTLS12 {
+		t.Errorf("the oldest TLS version is %s, want TLS 1.2", tls.VersionName(config.MinVersion))
+	}
+}
+
+func TestServeWithoutACertificateAnswersPlainRequests(t *testing.T) {
+	config, err := serverTLS(tlsEnv("", ""))
+	if err != nil || config != nil {
+		t.Fatalf("got %v, %v, want no TLS and no error", config, err)
+	}
+	if status, body := get(t, nethttp.DefaultClient, "http://"+startServing(t, config)); status != nethttp.StatusOK || body != "the API" {
+		t.Errorf("a plain request got %d %q", status, body)
+	}
+}
+
+// Falling back to plain HTTP would hide the mistake, so each of these stops
+// the start.
+func TestServerTLSRefusesAnIncompletePair(t *testing.T) {
+	certFile, keyFile, _ := writePair(t)
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+
+	for name, files := range map[string][2]string{
+		"certificate only": {certFile, ""},
+		"key only":         {"", keyFile},
+		"missing file":     {certFile, missing},
+		"swapped files":    {keyFile, certFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config, err := serverTLS(tlsEnv(files[0], files[1]))
+			if err == nil || config != nil {
+				t.Fatalf("got %v, %v, want an error", config, err)
+			}
+			if !strings.Contains(err.Error(), "SCHEDULER_TLS_CERT_FILE") || !strings.Contains(err.Error(), "SCHEDULER_TLS_KEY_FILE") {
+				t.Errorf("%q does not name both settings", err)
+			}
+		})
 	}
 }
