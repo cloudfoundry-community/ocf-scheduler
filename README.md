@@ -536,7 +536,7 @@ A caller may act on a job, call, or schedule only in a space where they hold the
 
 - `GET /scheduler-time-zones` and `POST /schedules/validate` with only an expression need a `space_developer` or `space_manager` role in any space. Validating against a job or call checks that job's or call's space.
 
-A call sends an empty `POST` to its `url`, query string included, with a slash added to the end of the path: `https://example.com/run?job=5` is sent as `https://example.com/run/?job=5`.
+A call sends an empty `POST` to its `url` as written, query string included. Only a user name and password in the `url` are left out.
 
 A call's `auth_header` is stored and sent when the call runs, but no response ever returns it, not even to the call's owner or to an admin. A call follows redirects, except one from `https` to `http`, which would send the header without encryption: that run fails. A call to an `http` URL still runs, and each run logs a warning.
 
