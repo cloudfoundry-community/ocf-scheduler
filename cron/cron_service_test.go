@@ -2,6 +2,7 @@ package cron
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,10 @@ func TestAddRejectsOnlyParseErrors(t *testing.T) {
 	}
 	if err := service.Add(stubRun{&core.Schedule{GUID: "z", Expression: "60 * * * *"}}); !errors.Is(err, core.ErrInvalidSchedule) {
 		t.Errorf("60 * * * *: want an error wrapping ErrInvalidSchedule, got %v", err)
+	}
+	err := service.Add(stubRun{&core.Schedule{GUID: "z", Expression: "60 25 * * *"}})
+	if err == nil || !strings.Contains(err.Error(), "minute: 60") || !strings.Contains(err.Error(), "hour: 25") {
+		t.Errorf("60 25 * * *: want an error that names both mistakes, got %v", err)
 	}
 	if service.Count() != len(ok) {
 		t.Errorf("registered %d entries, want %d", service.Count(), len(ok))

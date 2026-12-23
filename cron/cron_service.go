@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,7 +113,11 @@ func (service *CronService) Add(runnable core.Runnable) error {
 	schedule := runnable.Schedule()
 	analysis := Analyze(schedule.Expression, schedule.RefGUID, 0, 0, service.rules, time.Now())
 	if analysis.Schedule == nil {
-		return fmt.Errorf("%w %q: %s", core.ErrInvalidSchedule, schedule.Expression, analysis.Result.Errors[0].Message)
+		var mistakes []string
+		for _, finding := range analysis.Result.Errors {
+			mistakes = append(mistakes, finding.Message)
+		}
+		return fmt.Errorf("%w %q: %s", core.ErrInvalidSchedule, schedule.Expression, strings.Join(mistakes, "; "))
 	}
 	for _, finding := range analysis.Result.Errors {
 		service.log.Warn("cron-service", fmt.Sprintf("schedule %s (%s): %s", schedule.GUID, schedule.Expression, finding.Message))
