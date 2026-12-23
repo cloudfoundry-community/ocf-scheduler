@@ -571,6 +571,17 @@ Optional fields: `disk_in_mb`, `memory_in_mb`, `log_rate_in_bps`.
 
 The `expression` field accepts cron expressions with optional timezone support.
 
+Besides the usual fields, an expression can use forms such as these:
+
+| Expression | Runs |
+|---|---|
+| `0 0 * * 5L` | At midnight on the last Friday of the month |
+| `@every_aligned 10m` | Every 10 minutes, at the same times after a restart |
+
+A job or call can have several schedules. When two of them are due at the same time, the job or call runs once, and the run is in the history of one of the two schedules.
+
+When the clocks go back, a time in the repeated hour runs once, unless the expression also covers the hour before or after it: `30 1 * * *` runs once, and `30 1,2 * * *` runs 01:30 twice. A scheduler that restarts between the two 01:30s runs the second one as well. When the clocks go forward, a time that doesn't exist that day moves to the other side of the gap. It is skipped when the schedule already runs at that later time.
+
 ### Response Format
 
 Collection endpoints return a paginated envelope:
