@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	nethttp "net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,7 +25,7 @@ import (
 	"github.com/gammazero/workerpool"
 	migrate "github.com/rubenv/sql-migrate"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 
 	"github.com/cloudfoundry-community/ocf-scheduler/broker"
 	"github.com/cloudfoundry-community/ocf-scheduler/cf"
@@ -98,6 +100,107 @@ func cfConfig(endpoint, clientID, clientSecret string, skipSSLValidation bool) (
 	return cfconfig.New(endpoint, options...)
 }
 
+// cleanEndpoint returns the address in the setting called name without a user
+// name and password: neither has a use there, and errors quote the address.
+func cleanEndpoint(name, raw string, log core.LogService) (string, error) {
+	raw = strings.TrimSpace(raw)
+
+	// The UAA client takes an address without a scheme for https.
+	scheme := ""
+	if !strings.Contains(raw, "://") {
+		scheme = "https://"
+	}
+
+	endpoint, err := url.Parse(scheme + raw)
+	hadUser := err == nil && endpoint.User != nil
+	if hadUser {
+		endpoint.User = nil
+	}
+	// An @ that is left belongs to a password that was not percent-encoded.
+	if err != nil || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Host == "" || strings.Contains(endpoint.String(), "@") {
+		// Do not quote the address, which can hold a password.
+		return "", fmt.Errorf("%s is not a valid http or https URL", name)
+	}
+
+	if hadUser {
+		log.Warn(AppName, fmt.Sprintf("the user name and password in %s are ignored", name))
+	}
+	if endpoint.Scheme != "https" {
+		log.Warn(AppName, fmt.Sprintf("%s does not use https: someone on the network can read the tokens sent there, and can pose as that server to take the client secret or get in as an admin", name))
+	}
+
+	return strings.TrimPrefix(endpoint.String(), scheme), nil
+}
+
+// connectCF sets up the CF client and the check of users' tokens from the
+// settings that say how to reach the CF API and UAA.
+func connectCF(getenv func(string) string, log core.LogService) (*cf.RealCFClient, *cf.AuthService, error) {
+	skipSSLValidation, err := parseSkipSSLValidation(getenv("SCHEDULER_SKIP_SSL_VALIDATION"))
+	if err != nil {
+		return nil, nil, err
+	}
+	if skipSSLValidation {
+		log.Warn(AppName, "SCHEDULER_SKIP_SSL_VALIDATION is true: the certificates of the CF API and UAA are not verified, so someone on the network can read the client secret and users' tokens, and can pose as UAA to get in as an admin")
+	}
+
+	cfEndpoint, err := cleanEndpoint("CF_ENDPOINT", getenv("CF_ENDPOINT"), log)
+	if err != nil {
+		return nil, nil, err
+	}
+	uaaEndpoint, err := cleanEndpoint("UAA_ENDPOINT", getenv("UAA_ENDPOINT"), log)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	log.Info(AppName, "trying to instantiate a cf client")
+
+	cfg, err := cfConfig(cfEndpoint, getenv("CLIENT_ID"), getenv("CLIENT_SECRET"), skipSSLValidation)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not create cf config: %w", err)
+	}
+
+	rawClient, err := cfclient.New(cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not instantiate cf client: %w", err)
+	}
+
+	log.Info(AppName, "got the cf client set up")
+
+	cfClient := cf.NewRealCFClient(rawClient)
+	return cfClient, cf.NewAuthService(cfClient, log, uaaEndpoint, skipSSLValidation), nil
+}
+
+// openDatabase prepares connections to the database in DATABASE_URL.
+func openDatabase(dbURL string) (*sql.DB, error) {
+	connector, err := pq.NewConnector(dbURL)
+	if err != nil {
+		// Name the setting only: the error quotes its value, and a missing
+		// separator can put the password there.
+		if rest, found := strings.CutPrefix(err.Error(), "pq: wrong value for "); found {
+			setting, _, _ := strings.Cut(rest, ":")
+			return nil, fmt.Errorf("DATABASE_URL is not valid: wrong value for %s", setting)
+		}
+	}
+	if err != nil || splitsPassword(dbURL) {
+		// Do not quote the URL, which holds the password.
+		return nil, errors.New("DATABASE_URL is not valid. Special characters in its user name, password, database name, and settings must be percent-encoded, such as %2F for a slash or %40 for an @")
+	}
+	return sql.OpenDB(connector), nil
+}
+
+// splitsPassword reports whether dbURL is a URL with an @ after its host. The
+// password then holds a /, #, or ? that is not percent-encoded. Such a URL can
+// parse, but with a part of the password as the host, which connection errors
+// quote.
+func splitsPassword(dbURL string) bool {
+	if !strings.HasPrefix(dbURL, "postgres") {
+		return false
+	}
+	_, rest, _ := strings.Cut(dbURL, "://")
+	end := strings.IndexAny(rest, "/?#")
+	return end >= 0 && strings.Contains(rest[end:], "@")
+}
+
 func main() {
 	log := logger.New()
 	tag := AppName
@@ -114,14 +217,10 @@ func main() {
 		}
 	}
 
-	clientID := os.Getenv("CLIENT_ID")
-	if len(clientID) == 0 {
-		log.Fatal(tag, "CLIENT_ID not set")
-	}
-
-	clientSecret := os.Getenv("CLIENT_SECRET")
-	if len(clientSecret) == 0 {
-		log.Fatal(tag, "CLIENT_SECRET not set")
+	for _, name := range []string{"CLIENT_ID", "CLIENT_SECRET"} {
+		if len(os.Getenv(name)) == 0 {
+			log.Fatal(tag, name+" not set")
+		}
 	}
 
 	dbURL := os.Getenv("DATABASE_URL")
@@ -129,22 +228,10 @@ func main() {
 		log.Fatal(tag, "DATABASE_URL not set")
 	}
 
-	cfEndpoint := os.Getenv("CF_ENDPOINT")
-	if len(cfEndpoint) == 0 {
-		log.Fatal(tag, "CF_ENDPOINT not set")
-	}
-
-	uaaEndpoint := os.Getenv("UAA_ENDPOINT")
-	if len(uaaEndpoint) == 0 {
-		log.Fatal(tag, "UAA_ENDPOINT not set")
-	}
-
-	skipSSLValidation, err := parseSkipSSLValidation(os.Getenv("SCHEDULER_SKIP_SSL_VALIDATION"))
-	if err != nil {
-		log.Fatal(tag, err.Error())
-	}
-	if skipSSLValidation {
-		log.Warn(tag, "SCHEDULER_SKIP_SSL_VALIDATION is true: the certificates of the CF API and UAA are not verified")
+	for _, name := range []string{"CF_ENDPOINT", "UAA_ENDPOINT"} {
+		if len(os.Getenv(name)) == 0 {
+			log.Fatal(tag, name+" not set")
+		}
 	}
 
 	brokerConfig, err := broker.ConfigFromEnv(os.Getenv)
@@ -154,25 +241,14 @@ func main() {
 
 	// Set up the CF client before migrating the database: a certificate that
 	// cannot be verified then leaves the database as the last release had it.
-	log.Info(tag, "trying to instantiate a cf client")
-
-	cfg, err := cfConfig(cfEndpoint, clientID, clientSecret, skipSSLValidation)
+	cfClient, auth, err := connectCF(os.Getenv, log)
 	if err != nil {
-		log.Fatal(tag, fmt.Sprintf("could not create cf config: %s", err.Error()))
+		log.Fatal(tag, err.Error())
 	}
 
-	rawClient, err := cfclient.New(cfg)
+	db, err := openDatabase(dbURL)
 	if err != nil {
-		log.Fatal(tag, fmt.Sprintf("could not instantiate cf client: %s", err.Error()))
-	}
-
-	cfClient := cf.NewRealCFClient(rawClient)
-
-	log.Info(tag, "got the cf client set up")
-
-	db, err := sql.Open("postgres", dbURL)
-	if err != nil {
-		panic(fmt.Sprintf("could not open the database: %s", err.Error()))
+		log.Fatal(tag, err.Error())
 	}
 	defer db.Close()
 
@@ -235,7 +311,6 @@ func main() {
 		log.Info(tag, fmt.Sprintf("Timezone file loaded successfully with %d entries", len(cron.TimezonesSlice)))
 	}
 
-	auth := cf.NewAuthService(cfClient, log, skipSSLValidation)
 	jobs := postgres.NewJobService(db)
 	calls := postgres.NewCallService(db)
 	info := cf.NewInfoService(cfClient)
@@ -274,6 +349,10 @@ func main() {
 
 	var brokerHandler nethttp.Handler
 	if brokerConfig.Enabled {
+		if !strings.HasPrefix(strings.ToLower(brokerConfig.APIURL), "https:") {
+			log.Warn(tag, broker.EnvAPIURL+" does not use https: apps that use it send their tokens without encryption")
+		}
+
 		services.Instances = postgres.NewInstanceService(db)
 		services.Bindings = postgres.NewBindingService(db)
 		services.RequireBinding = brokerConfig.RequireBinding

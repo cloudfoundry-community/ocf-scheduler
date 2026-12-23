@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 
@@ -48,10 +47,10 @@ type caller struct {
 	admin    bool
 }
 
-// NewAuthService builds an AuthService that resolves tokens with UAA, whose
-// certificate it verifies unless skipSSLValidation is set.
-func NewAuthService(client CFClient, logger Logger, skipSSLValidation bool) *AuthService {
-	return NewAuthServiceWithIdentity(client, logger, uaaIdentity(skipSSLValidation))
+// NewAuthService builds an AuthService that resolves tokens with the UAA at
+// uaaEndpoint, whose certificate it verifies unless skipSSLValidation is set.
+func NewAuthService(client CFClient, logger Logger, uaaEndpoint string, skipSSLValidation bool) *AuthService {
+	return NewAuthServiceWithIdentity(client, logger, uaaIdentity(uaaEndpoint, skipSSLValidation))
 }
 
 // NewAuthServiceWithIdentity builds an AuthService that resolves tokens with
@@ -216,16 +215,11 @@ func (t *uaaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // uaaIdentity asks UAA about tokens, over connections that nothing else uses.
-func uaaIdentity(skipSSLValidation bool) IdentityFunc {
+func uaaIdentity(endpoint string, skipSSLValidation bool) IdentityFunc {
 	shared := http.DefaultTransport.(*http.Transport).Clone()
 	shared.TLSClientConfig = &tls.Config{InsecureSkipVerify: skipSSLValidation}
 
 	return func(bearer string) (*Identity, error) {
-		endpoint := os.Getenv("UAA_ENDPOINT")
-		if len(endpoint) == 0 {
-			return nil, fmt.Errorf("no UAA endpoint")
-		}
-
 		transport := &uaaTransport{RoundTripper: shared}
 		client, err := uaa.New(
 			endpoint,

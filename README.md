@@ -100,9 +100,9 @@ scheduler immediately.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `DATABASE_URL` | Yes | | PostgreSQL connection string |
-| `CF_ENDPOINT` | Yes | | Cloud Foundry API URL |
-| `UAA_ENDPOINT` | Yes | | UAA server URL |
+| `DATABASE_URL` | Yes | | PostgreSQL connection string. In a URL, special characters in the password must be percent-encoded |
+| `CF_ENDPOINT` | Yes | | Cloud Foundry API URL. An `http` URL logs a warning, and a user name and password in it are ignored |
+| `UAA_ENDPOINT` | Yes | | UAA server URL, with the same rules |
 | `CLIENT_ID` | Yes | | UAA client ID |
 | `CLIENT_SECRET` | Yes | | UAA client secret |
 | `SCHEDULER_PORT` | No | `8000` | HTTP listen port |
@@ -305,7 +305,8 @@ The scheduler can serve the [Open Service Broker API](https://github.com/openser
 An operator registers the broker with Cloud Foundry and then makes its plan visible.
 
 ```sh
-cf create-service-broker scheduler <SCHEDULER_BROKER_USERNAME> <SCHEDULER_BROKER_PASSWORD> https://scheduler.system.example.com
+# cf asks for the broker password
+cf create-service-broker scheduler <SCHEDULER_BROKER_USERNAME> https://scheduler.system.example.com
 cf enable-service-access scheduler
 ```
 
@@ -535,7 +536,7 @@ A caller may act on a job, call, or schedule only in a space where they hold the
 
 - `GET /scheduler-time-zones` and `POST /schedules/validate` with only an expression need a `space_developer` or `space_manager` role in any space. Validating against a job or call checks that job's or call's space.
 
-A call's `auth_header` is stored and sent when the call runs, but no response ever returns it, not even to the call's owner or to an admin.
+A call's `auth_header` is stored and sent when the call runs, but no response ever returns it, not even to the call's owner or to an admin. A call follows redirects, except one from `https` to `http`, which would send the header without encryption: that run fails. A call to an `http` URL still runs, and each run logs a warning.
 
 ### Request Bodies
 

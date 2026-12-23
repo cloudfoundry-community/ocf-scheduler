@@ -14,8 +14,7 @@ import (
 	"github.com/cloudfoundry-community/ocf-scheduler/logger"
 )
 
-// startUAA serves the userinfo endpoint with a self-signed certificate and
-// points UAA_ENDPOINT at it.
+// startUAA serves the userinfo endpoint with a self-signed certificate.
 func startUAA(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -25,14 +24,13 @@ func startUAA(t *testing.T) *httptest.Server {
 	server.Config.ErrorLog = log.New(io.Discard, "", 0) // refused handshakes
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	t.Setenv("UAA_ENDPOINT", server.URL)
 	return server
 }
 
 func TestUAAIdentityVerifiesTheCertificate(t *testing.T) {
-	startUAA(t)
+	server := startUAA(t)
 
-	who, err := uaaIdentity(false)("a-token")
+	who, err := uaaIdentity(server.URL, false)("a-token")
 	var refused *tls.CertificateVerificationError
 	if !errors.As(err, &refused) {
 		t.Errorf("got %+v and error %v from a self-signed UAA, want a certificate verification error", who, err)
@@ -40,11 +38,11 @@ func TestUAAIdentityVerifiesTheCertificate(t *testing.T) {
 }
 
 func TestNewAuthServiceSkipsVerificationOnlyWhenAsked(t *testing.T) {
-	startUAA(t)
+	server := startUAA(t)
 
 	// The token is no JWT, so a check that reaches UAA fails after it.
 	for skip, want := range map[bool]string{false: "certificate", true: "invalid token format"} {
-		err := NewAuthService(nil, logger.New(), skip).Verify("Bearer a-token")
+		err := NewAuthService(nil, logger.New(), server.URL, skip).Verify("Bearer a-token")
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("skipping %v gave %v, want an error about %q", skip, err, want)
 		}
@@ -56,7 +54,7 @@ func TestNewAuthServiceSkipsVerificationOnlyWhenAsked(t *testing.T) {
 // http.DefaultTransport.
 func TestUAAIdentityLeavesTheDefaultTransportAlone(t *testing.T) {
 	server := startUAA(t)
-	identify := uaaIdentity(true)
+	identify := uaaIdentity(server.URL, true)
 
 	// Requests check tokens concurrently; the race detector covers the
 	// transport they share.
