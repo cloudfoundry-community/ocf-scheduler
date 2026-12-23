@@ -1,10 +1,13 @@
 package http
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
 	"time"
-
-	"github.com/ess/hype"
 
 	"github.com/cloudfoundry-community/ocf-scheduler/core"
 )
@@ -16,6 +19,22 @@ var (
 	startAttempts = 5
 	startBackoff  = time.Second
 )
+
+// callClient sends the scheduled calls. A call carries its Authorization
+// header, so the client refuses a redirect from https to http: it would send
+// the header without encryption.
+var callClient = &http.Client{
+	Timeout: 20 * time.Second,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" && via[len(via)-1].URL.Scheme == "https" {
+			return errors.New("refused a redirect from https to http")
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	},
+}
 
 type RunService struct {
 }
@@ -53,28 +72,58 @@ func (service *RunService) Execute(services *core.Services, execution *core.Exec
 		startmsg := fmt.Sprintf("Starting call %s (%s)", call.Name, call.GUID)
 		services.Logger.Info(tag, startmsg)
 
-		driver, err := hype.New(call.URL)
+		target, err := url.Parse(call.URL)
+		if err == nil && target.Scheme != "https" {
+			services.Logger.Warn(tag, fmt.Sprintf("call %s (%s) does not use https: its Authorization header is sent without encryption", call.Name, call.GUID))
+		}
 		if err != nil {
-			services.Logger.Warn(tag, fmt.Sprintf("malformed URL for call %s (%s): %v", call.Name, call.GUID, err))
+			// The error quotes the URL, which can hold a password.
+			services.Logger.Warn(tag, fmt.Sprintf("malformed URL for call %s (%s)", call.Name, call.GUID))
 			services.Executions.UpdateMessage(execution, "failed due to malformed URL")
 			services.Executions.Fail(execution)
+		} else if err := post(target, call.AuthHeader); err != nil {
+			services.Executions.UpdateMessage(execution, err.Error())
+			services.Executions.Fail(execution)
 		} else {
-
-			response := driver.
-				Post("", nil, nil).
-				WithHeaderSet(hype.NewHeader("Authorization", call.AuthHeader)).
-				Response()
-
-			if response.Okay() {
-				services.Executions.UpdateMessage(execution, "POST success")
-				services.Executions.Success(execution)
-			} else {
-				services.Executions.UpdateMessage(execution, response.Error().Error())
-				services.Executions.Fail(execution)
-			}
+			services.Executions.UpdateMessage(execution, "POST success")
+			services.Executions.Success(execution)
 		}
 
 		finishmsg := fmt.Sprintf("Finishing call %s (%s)", call.Name, call.GUID)
 		services.Logger.Info(tag, finishmsg)
 	})
+}
+
+// post sends an empty POST to the scheme, host, and path of target, with a
+// slash after the path, and reports any response other than a 2xx as an error.
+func post(target *url.URL, authHeader string) error {
+	address := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path + "/"}
+
+	request, err := http.NewRequest(http.MethodPost, address.String(), nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", authHeader)
+
+	response, err := callClient.Do(request)
+	if err != nil {
+		// The address of a redirect can hold a password or a signature.
+		var failed *url.Error
+		if errors.As(err, &failed) && failed.URL != address.String() {
+			return fmt.Errorf("after a redirect: %w", failed.Err)
+		}
+		if strings.Contains(err.Error(), "failed to parse Location header") {
+			return errors.New("redirected to a malformed address")
+		}
+		return err
+	}
+	defer response.Body.Close()
+
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		return err
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("response status: %d", response.StatusCode)
+	}
+	return nil
 }
