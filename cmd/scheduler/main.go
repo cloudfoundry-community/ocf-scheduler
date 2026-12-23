@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	nethttp "net/http"
 	"net/url"
 	"os"
@@ -239,6 +241,14 @@ func main() {
 		log.Fatal(tag, fmt.Sprintf("invalid service broker configuration: %s", err.Error()))
 	}
 
+	tlsConfig, err := serverTLS(os.Getenv)
+	if err != nil {
+		log.Fatal(tag, err.Error())
+	}
+	if tlsConfig == nil {
+		log.Warn(tag, "SCHEDULER_TLS_CERT_FILE is not set: the API is served over plain HTTP, so someone on the network between the router and the scheduler can read users' tokens and the broker password")
+	}
+
 	// Set up the CF client before migrating the database: a certificate that
 	// cannot be verified then leaves the database as the last release had it.
 	cfClient, auth, err := connectCF(os.Getenv, log)
@@ -446,8 +456,13 @@ func main() {
 
 	server := http.Server(fmt.Sprintf("0.0.0.0:%d", port), services, brokerHandler)
 
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		log.Fatal(tag, fmt.Sprintf("could not listen for connections: %s", err.Error()))
+	}
+
 	go func() {
-		if err := server.ListenAndServe(); err != nil {
+		if err := serve(server, listener, tlsConfig); err != nil {
 			log.Info(tag, "stopping the server")
 		}
 	}()
@@ -467,4 +482,34 @@ func main() {
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatal(tag, fmt.Sprintf("server shutdown failed: %s", err.Error()))
 	}
+}
+
+// serverTLS reads the certificate and key to serve with. It returns nil when
+// neither is set: the scheduler then serves plain HTTP.
+func serverTLS(getenv func(string) string) (*tls.Config, error) {
+	certFile, keyFile := getenv("SCHEDULER_TLS_CERT_FILE"), getenv("SCHEDULER_TLS_KEY_FILE")
+	if certFile == "" && keyFile == "" {
+		return nil, nil
+	}
+	if certFile == "" || keyFile == "" {
+		return nil, errors.New("SCHEDULER_TLS_CERT_FILE and SCHEDULER_TLS_KEY_FILE must be set together")
+	}
+
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("SCHEDULER_TLS_CERT_FILE and SCHEDULER_TLS_KEY_FILE do not hold a certificate and its key: %w", err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, nil
+}
+
+// serve answers requests on listener, over TLS when tlsConfig is not nil.
+func serve(server *nethttp.Server, listener net.Listener, tlsConfig *tls.Config) error {
+	if tlsConfig != nil {
+		server.TLSConfig = tlsConfig
+		// The read header timeout does not end a stalled HTTP/2 connection.
+		server.Protocols = new(nethttp.Protocols)
+		server.Protocols.SetHTTP1(true)
+		return server.ServeTLS(listener, "", "")
+	}
+	return server.Serve(listener)
 }
