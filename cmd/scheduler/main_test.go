@@ -423,3 +423,27 @@ func TestServerTLSRefusesAnIncompletePair(t *testing.T) {
 		})
 	}
 }
+
+type slowWorkers struct{ work time.Duration }
+
+func (slowWorkers) Submit(func())     {}
+func (workers slowWorkers) StopWait() { time.Sleep(workers.work) }
+
+// A CF task can run for hours, so stopping waits for the workers only so long.
+func TestStopWorkers(t *testing.T) {
+	for _, tt := range []struct {
+		work, limit time.Duration
+		done        bool
+	}{
+		{work: 0, limit: 10 * time.Second, done: true},
+		{work: 10 * time.Second, limit: 20 * time.Millisecond, done: false},
+	} {
+		started := time.Now()
+		if done := stopWorkers(slowWorkers{tt.work}, tt.limit); done != tt.done {
+			t.Errorf("work %s, limit %s: done %t, want %t", tt.work, tt.limit, done, tt.done)
+		}
+		if took := time.Since(started); took > 5*time.Second {
+			t.Errorf("work %s, limit %s: took %s", tt.work, tt.limit, took)
+		}
+	}
+}

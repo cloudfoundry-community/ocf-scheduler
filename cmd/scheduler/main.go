@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	// The embedded zone database is where time.LoadLocation turns when it
@@ -335,7 +336,11 @@ func main() {
 	)
 
 	workers := workerpool.New(workerNum)
-	defer workers.StopWait()
+	defer func() {
+		if !stopWorkers(workers, workersStopLimit) {
+			log.Warn(tag, "stopping with runs that are not finished: the next start settles them")
+		}
+	}()
 
 	cronService := cron.NewCronService(log, cron.Rules{MinInterval: minInterval})
 	cronService.Start()
@@ -381,6 +386,14 @@ func main() {
 	} else {
 		log.Info(tag, "the service broker is off")
 	}
+
+	// Settle what the last scheduler left, before schedules and the API add runs
+	pending, err := executions.Pending()
+	if err != nil {
+		log.Error(tag, fmt.Sprintf("could not look for unfinished runs: %s", err.Error()))
+	}
+	log.Info(tag, fmt.Sprintf("found %d unfinished runs", len(pending)))
+	jobRunner.Settle(services, pending)
 
 	// Load up all existing schedules
 	log.Info(tag, "loading existing schedules")
@@ -469,18 +482,39 @@ func main() {
 
 	log.Info(tag, fmt.Sprintf("listening for connections on %s", server.Addr))
 
-	signal.Notify(signalChan, os.Interrupt) // Use signalChan for signal notification
+	signal.Notify(signalChan, os.Interrupt, syscall.SIGTERM) // BOSH stops the scheduler with SIGTERM
 
 	<-signalChan // Wait for signal
 
 	// Stop the cleanup ticker
 	close(quit)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := server.Shutdown(ctx); err != nil {
-		log.Fatal(tag, fmt.Sprintf("server shutdown failed: %s", err.Error()))
+		log.Error(tag, fmt.Sprintf("server shutdown failed: %s", err.Error()))
+	}
+}
+
+// workersStopLimit is how long a stopping scheduler waits for its runs. With
+// the 5 seconds for the API, it stays within the 30 that monit gives it.
+const workersStopLimit = 20 * time.Second
+
+// stopWorkers waits up to limit for the workers to finish, and reports whether
+// they did.
+func stopWorkers(workers core.WorkerService, limit time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		workers.StopWait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return true
+	case <-time.After(limit):
+		return false
 	}
 }
 

@@ -81,6 +81,16 @@ func (service *ExecutionService) BySchedule(schedule *core.Schedule) []*core.Exe
 	)
 }
 
+// Pending lists the runs that have no outcome yet.
+func (service *ExecutionService) Pending() ([]*core.Execution, error) {
+	pending, err := service.list("SELECT " + strings.Join(executionColumns, ", ") + " FROM executions WHERE state = 'PENDING'")
+	for _, execution := range pending {
+		// The column pads an empty GUID with spaces.
+		execution.TaskGUID = strings.TrimSpace(execution.TaskGUID)
+	}
+	return pending, err
+}
+
 func (service *ExecutionService) Persist(candidate *core.Execution) (*core.Execution, error) {
 	guid, err := core.GenGUID()
 	if err != nil {
@@ -120,12 +130,18 @@ func (service *ExecutionService) Start(execution *core.Execution) (*core.Executi
 }
 
 func (service *ExecutionService) getCollection(query string, args ...any) []*core.Execution {
+	collection, _ := service.list(query, args...)
+	return collection
+}
+
+func (service *ExecutionService) list(query string, args ...any) ([]*core.Execution, error) {
 	collection := make([]*core.Execution, 0)
 
 	rows, err := service.db.Query(query, args...)
 	if err != nil {
-		return collection
+		return collection, err
 	}
+	defer rows.Close()
 
 	for rows.Next() {
 		var guid string
@@ -160,7 +176,7 @@ func (service *ExecutionService) getCollection(query string, args ...any) []*cor
 		collection = append(collection, candidate)
 	}
 
-	return collection
+	return collection, rows.Err()
 }
 
 func (service *ExecutionService) insert(candidate *core.Execution) (*core.Execution, error) {
