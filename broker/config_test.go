@@ -61,6 +61,9 @@ func TestConfigFromEnv(t *testing.T) {
 		"no api url":                         with(map[string]string{EnvAPIURL: ""}),
 		"a relative api url":                 with(map[string]string{EnvAPIURL: "scheduler.example.com"}),
 		"an api url with another scheme":     with(map[string]string{EnvAPIURL: "ftp://scheduler.example.com"}),
+		"an api url with a password":         with(map[string]string{EnvAPIURL: "https://admin:hunter2@scheduler.example.com"}),
+		"an api url with a slash in it":      with(map[string]string{EnvAPIURL: "https://admin:5/hunter2@scheduler.example.com"}),
+		"a malformed api url":                with(map[string]string{EnvAPIURL: "https://admin:hunter2@bad host"}),
 		"an unreadable enabled":              with(map[string]string{EnvEnabled: "yes please"}),
 		"an unreadable require_binding":      with(map[string]string{EnvRequireBinding: "maybe"}),
 		"require_binding without the broker": {EnvRequireBinding: "true"},
@@ -69,6 +72,9 @@ func TestConfigFromEnv(t *testing.T) {
 			config, err := ConfigFromEnv(env(values))
 			if err == nil {
 				t.Fatalf("want an error, got %+v", config)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("the error carries the password in the api url: %v", err)
 			}
 			if password := values[EnvPassword]; len(password) > 0 && strings.Contains(err.Error(), password) {
 				t.Errorf("the error carries the password: %v", err)

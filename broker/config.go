@@ -85,8 +85,9 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	}
 
 	parsed, err := url.Parse(apiURL)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || len(parsed.Host) == 0 {
-		return Config{}, fmt.Errorf("%s must be an absolute http or https URL, got %q", EnvAPIURL, apiURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || len(parsed.Host) == 0 || strings.Contains(apiURL, "@") {
+		// Every bound app gets this URL, and the log shows it.
+		return Config{}, fmt.Errorf("%s must be an absolute http or https URL without a user name or password", EnvAPIURL)
 	}
 
 	config.APIURL = apiURL
