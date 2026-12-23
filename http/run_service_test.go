@@ -2,6 +2,8 @@ package http
 
 import (
 	"errors"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,5 +111,31 @@ func TestRunService_ExecuteRetriesStartingTheExecution(t *testing.T) {
 				t.Errorf("execution state is %q, want %q", execution.State, tt.wantState)
 			}
 		})
+	}
+}
+
+// A call carries its Authorization header, so it goes only to a server whose
+// certificate verifies.
+func TestRunService_ExecuteVerifiesTheCertificate(t *testing.T) {
+	reached := false
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0) // refused handshakes
+	server.StartTLS()
+	defer server.Close()
+
+	services := &core.Services{
+		Workers:    inlineWorkers{},
+		Executions: mock.NewExecutionService(),
+		Logger:     logger.New(),
+	}
+	execution, err := services.Executions.Persist(&core.Execution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	NewRunService().Execute(services, execution, &core.Call{GUID: "call-guid", URL: server.URL})
+
+	if reached || execution.State != "FAILED" || !strings.Contains(execution.Message, "certificate") {
+		t.Errorf("reached %v, state %q, message %q; want a failed run that names the certificate", reached, execution.State, execution.Message)
 	}
 }

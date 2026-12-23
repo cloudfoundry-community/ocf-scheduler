@@ -48,8 +48,10 @@ type caller struct {
 	admin    bool
 }
 
-func NewAuthService(client CFClient, logger Logger) *AuthService {
-	return NewAuthServiceWithIdentity(client, logger, uaaIdentity)
+// NewAuthService builds an AuthService that resolves tokens with UAA, whose
+// certificate it verifies unless skipSSLValidation is set.
+func NewAuthService(client CFClient, logger Logger, skipSSLValidation bool) *AuthService {
+	return NewAuthServiceWithIdentity(client, logger, uaaIdentity(skipSSLValidation))
 }
 
 // NewAuthServiceWithIdentity builds an AuthService that resolves tokens with
@@ -197,42 +199,53 @@ func roleSpace(role *resource.Role) string {
 	return role.Relationships.Space.Data.GUID
 }
 
-// ownTransport hides an *http.Transport from go-uaa. On every request go-uaa
-// writes InsecureSkipVerify into any *http.Transport it can see, which by
-// default is http.DefaultTransport, the one the scheduled calls use. It has
-// to be a pointer: go-uaa asks whether the transport is nil by reflection.
-type ownTransport struct{ http.RoundTripper }
-
-// uaaTransport carries every token check, and only those.
-var uaaTransport = newUAATransport()
-
-func newUAATransport() *ownTransport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	return &ownTransport{transport}
+// uaaTransport hides an *http.Transport from go-uaa, which writes
+// InsecureSkipVerify into any *http.Transport it can see on every request,
+// http.DefaultTransport by default. It also keeps the error of a failed
+// request, which go-uaa drops. It has to be a pointer: go-uaa asks whether
+// the transport is nil by reflection.
+type uaaTransport struct {
+	http.RoundTripper
+	err error
 }
 
-func uaaIdentity(bearer string) (*Identity, error) {
-	endpoint := os.Getenv("UAA_ENDPOINT")
-	if len(endpoint) == 0 {
-		return nil, fmt.Errorf("no UAA endpoint")
-	}
+func (t *uaaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := t.RoundTripper.RoundTrip(req)
+	t.err = err
+	return response, err
+}
 
-	client, err := uaa.New(
-		endpoint,
-		uaa.WithToken(&oauth2.Token{AccessToken: bearer}),
-		uaa.WithClient(&http.Client{Transport: uaaTransport}),
-	)
-	if err != nil {
-		return nil, err
-	}
+// uaaIdentity asks UAA about tokens, over connections that nothing else uses.
+func uaaIdentity(skipSSLValidation bool) IdentityFunc {
+	shared := http.DefaultTransport.(*http.Transport).Clone()
+	shared.TLSClientConfig = &tls.Config{InsecureSkipVerify: skipSSLValidation}
 
-	me, err := client.GetMe()
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get user info: %s", err.Error())
-	}
+	return func(bearer string) (*Identity, error) {
+		endpoint := os.Getenv("UAA_ENDPOINT")
+		if len(endpoint) == 0 {
+			return nil, fmt.Errorf("no UAA endpoint")
+		}
 
-	return &Identity{UserGUID: me.UserID, Username: me.Username}, nil
+		transport := &uaaTransport{RoundTripper: shared}
+		client, err := uaa.New(
+			endpoint,
+			uaa.WithToken(&oauth2.Token{AccessToken: bearer}),
+			uaa.WithClient(&http.Client{Transport: transport}),
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		me, err := client.GetMe()
+		if err != nil {
+			if transport.err != nil {
+				err = fmt.Errorf("%s: %w", err, transport.err)
+			}
+			return nil, fmt.Errorf("couldn't get user info: %w", err)
+		}
+
+		return &Identity{UserGUID: me.UserID, Username: me.Username}, nil
+	}
 }
 
 func getBearer(auth string) (string, error) {
