@@ -532,7 +532,7 @@ func TestJobRun_CreatesNoTaskWhenTheExecutionCannotBeStored(t *testing.T) {
 	}
 	job := &core.Job{GUID: "job-guid", Name: "nightly", Command: "true", AppGUID: "app-guid"}
 
-	core.NewJobRun(job, &core.Schedule{GUID: "schedule-guid"}, services).Run()
+	core.NewJobRun(job, &core.Schedule{GUID: "schedule-guid"}, services).Run(time.Now())
 
 	if client.created != 0 {
 		t.Errorf("created %d tasks, want none", client.created)

@@ -3,6 +3,7 @@ package cron
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,11 +15,50 @@ import (
 
 type stubRun struct{ schedule *core.Schedule }
 
-func (r stubRun) Run()                     {}
+func (r stubRun) Run(time.Time)            {}
 func (r stubRun) Services() *core.Services { return nil }
 func (r stubRun) Job() *core.Job           { return &core.Job{Name: "stub"} }
 func (r stubRun) Call() *core.Call         { return nil }
 func (r stubRun) Schedule() *core.Schedule { return r.schedule }
+
+// recordingRun keeps the times its runs were due.
+type recordingRun struct {
+	stubRun
+	mu  sync.Mutex
+	due []time.Time
+}
+
+func (r *recordingRun) Run(scheduled time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.due = append(r.due, scheduled)
+}
+
+// onFakeClock moves the service to a clock that the test advances.
+func onFakeClock(service *CronService, from time.Time) *cron.FakeClock {
+	clock := cron.NewFakeClock(from)
+	service.Cron = cron.New(cron.WithClock(clock), cron.WithParser(cron.FullParser()))
+	return clock
+}
+
+func TestRunsGetTheTimeTheyWereDue(t *testing.T) {
+	service := NewCronService(logger.New(), Rules{})
+	clock := onFakeClock(service, time.Date(2026, 10, 5, 8, 0, 0, 0, time.UTC))
+	run := &recordingRun{stubRun: stubRun{&core.Schedule{GUID: "s", RefGUID: "a", RefType: "job", Expression: "CRON_TZ=UTC 0 9 * * *"}}}
+	if err := service.Add(run); err != nil {
+		t.Fatal(err)
+	}
+	service.Start()
+	clock.BlockUntil(1)
+	clock.Advance(time.Hour + 7*time.Second) // the run starts late
+	clock.BlockUntil(1)
+	<-service.Stop().Done()
+
+	want := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	if len(run.due) != 1 || !run.due[0].Equal(want) {
+		t.Errorf("runs were due at %v, want one at %v", run.due, want)
+	}
+}
 
 func TestAddRejectsOnlyParseErrors(t *testing.T) {
 	service := NewCronService(logger.New(), Rules{MinInterval: time.Hour})

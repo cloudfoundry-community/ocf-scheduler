@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // JobRun is a struct that wraps a Job and makes it Runnable.
 type JobRun struct {
@@ -17,11 +20,12 @@ func NewJobRun(job *Job, schedule *Schedule, services *Services) *JobRun {
 	}
 }
 
-func (run *JobRun) Run() {
+func (run *JobRun) Run(scheduled time.Time) {
 	execution := &Execution{
-		RefGUID:      run.job.GUID,
-		RefType:      "job",
-		ScheduleGUID: run.schedule.GUID,
+		RefGUID:       run.job.GUID,
+		RefType:       "job",
+		ScheduleGUID:  run.schedule.GUID,
+		ScheduledTime: scheduled.UTC(),
 	}
 
 	// A run with no stored execution has nothing to record its outcome on,

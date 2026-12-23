@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudfoundry-community/ocf-scheduler/core"
 	"github.com/cloudfoundry-community/ocf-scheduler/mock"
@@ -68,7 +69,7 @@ func TestScheduledRunsSkipARunWhoseExecutionCannotBeStored(t *testing.T) {
 			runner := &countingRunner{}
 			services := &core.Services{Executions: lostExecutions{mock.NewExecutionService()}, Runner: runner, Logger: log}
 
-			tt.run(services).Run()
+			tt.run(services).Run(time.Now())
 
 			if len(runner.executions) != 0 {
 				t.Errorf("the runner was handed %d runs, want none", len(runner.executions))
@@ -79,11 +80,34 @@ func TestScheduledRunsSkipARunWhoseExecutionCannotBeStored(t *testing.T) {
 
 			// With the database back, the next run goes ahead.
 			services.Executions = mock.NewExecutionService()
-			tt.run(services).Run()
+			tt.run(services).Run(time.Now())
 
 			if len(runner.executions) != 1 || runner.executions[0] == nil {
 				t.Errorf("the runner was handed %v, want one run with its execution", runner.executions)
 			}
 		})
+	}
+}
+
+// A run keeps the time it was due, however long it waits for a worker.
+func TestScheduledRunsKeepTheTimeTheyWereDue(t *testing.T) {
+	due := time.Date(2026, 10, 5, 9, 0, 30, 0, time.UTC)
+	schedule := &core.Schedule{GUID: "schedule-guid"}
+	runner := &countingRunner{}
+	services := &core.Services{Executions: mock.NewExecutionService(), Runner: runner, Logger: &recordingLog{}}
+
+	for _, run := range []core.Runnable{
+		core.NewJobRun(&core.Job{GUID: "job-guid"}, schedule, services),
+		core.NewCallRun(&core.Call{GUID: "call-guid"}, schedule, services),
+	} {
+		run.Run(due.In(time.FixedZone("somewhere", 3600)))
+
+		execution := runner.executions[len(runner.executions)-1]
+		if _, err := services.Executions.Start(execution); err != nil {
+			t.Fatal(err)
+		}
+		if execution.ScheduledTime != due {
+			t.Errorf("%s run is stored as due at %v, want %v", execution.RefType, execution.ScheduledTime, due)
+		}
 	}
 }

@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // CallRun is a struct that wraps a Call and makes it Runnable.
 type CallRun struct {
@@ -17,11 +20,12 @@ func NewCallRun(call *Call, schedule *Schedule, services *Services) *CallRun {
 	}
 }
 
-func (run *CallRun) Run() {
+func (run *CallRun) Run(scheduled time.Time) {
 	execution := &Execution{
-		RefGUID:      run.call.GUID,
-		RefType:      "call",
-		ScheduleGUID: run.schedule.GUID,
+		RefGUID:       run.call.GUID,
+		RefType:       "call",
+		ScheduleGUID:  run.schedule.GUID,
+		ScheduledTime: scheduled.UTC(),
 	}
 
 	// A run with no stored execution has nothing to record its outcome on,

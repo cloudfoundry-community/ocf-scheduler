@@ -50,21 +50,7 @@ func (service *ExecutionService) UpdateTaskGUID(execution *core.Execution, taskG
 }
 
 func (service *ExecutionService) Start(execution *core.Execution) (*core.Execution, error) {
-	now := time.Now().UTC()
-
-	execution.ExecutionStartTime = now
-	if len(execution.ScheduleGUID) > 0 {
-		execution.ScheduledTime = time.Date(
-			now.Year(),
-			now.Month(),
-			now.Day(),
-			now.Hour(),
-			now.Minute(),
-			0,
-			0,
-			time.UTC,
-		)
-	}
+	execution.ExecutionStartTime = time.Now().UTC()
 
 	return service.update(execution)
 }
