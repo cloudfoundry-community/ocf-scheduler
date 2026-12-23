@@ -83,46 +83,8 @@ func Analyze(expression, key string, next, prev int, rules Rules, now time.Time)
 		r.Illustrative = len(r.HashedFields) > 0
 	}
 
-	// Run lists follow go-cron's runner: a run is dropped only when it repeats
-	// the wall time of the run kept just before it (see isDSTFallbackDuplicate).
-	nextRuns := runnerRuns(sched, now, clamp(next), effectiveZone)
-
-	prevRuns := []time.Time{}
-	if isSpec && effectiveZone != nil {
-		// PrevRuns: fetch extra, sort to chronological order, apply rule ascending, return newest first
-		rawPrev := cron.PrevN(sched, now, clamp(prev)*2+1)
-		if len(rawPrev) > 0 {
-			// Sort to chronological (ascending) order for processing
-			sortAsc := make([]time.Time, len(rawPrev))
-			for i := range rawPrev {
-				sortAsc[i] = rawPrev[len(rawPrev)-1-i]
-			}
-			// Apply the rule: keep run unless it's a duplicate of the last KEPT
-			var lastKept time.Time
-			kept := []time.Time{}
-			for _, t := range sortAsc {
-				if !isDSTFallbackDuplicate(lastKept, t, effectiveZone) {
-					kept = append(kept, t)
-					lastKept = t
-				}
-			}
-			// Take the last clamp(prev) runs (newest), then reverse to return newest first
-			if len(kept) > clamp(prev) {
-				kept = kept[len(kept)-clamp(prev):]
-			}
-			prevRuns = kept
-			for i := len(prevRuns)/2 - 1; i >= 0; i-- {
-				opp := len(prevRuns) - 1 - i
-				prevRuns[i], prevRuns[opp] = prevRuns[opp], prevRuns[i]
-			}
-		}
-	} else {
-		// No zone info, just use raw runs
-		prevRuns = cron.PrevN(sched, now, clamp(prev))
-	}
-
-	r.NextRuns = orEmpty(nextRuns)
-	r.PrevRuns = orEmpty(prevRuns)
+	r.NextRuns = runnerRuns(sched, now, clamp(next), effectiveZone)
+	r.PrevRuns = ranBefore(sched, now, clamp(prev), effectiveZone)
 
 	if sched.Next(now).IsZero() {
 		r.Errors = append(r.Errors, core.Finding{Code: "never_fires",
@@ -139,20 +101,13 @@ func Analyze(expression, key string, next, prev int, rules Rules, now time.Time)
 	if isSpec {
 		r.Warnings = append(r.Warnings, domWarnings(ss)...)
 		if len(r.Errors) == 0 && effectiveZone != nil {
-			r.Warnings = append(r.Warnings, dstWarnings(ss, now, nextRuns, effectiveZone)...)
+			r.Warnings = append(r.Warnings, dstWarnings(ss, now, r.NextRuns, effectiveZone)...)
 		}
 	}
 	return Analysis{Result: r, Schedule: sched}
 }
 
 func clamp(n int) int { return max(0, min(n, MaxRuns)) }
-
-func orEmpty(ts []time.Time) []time.Time {
-	if ts == nil {
-		return []time.Time{}
-	}
-	return ts
-}
 
 func fieldMask(ss *cron.SpecSchedule, name string) (uint64, bool) {
 	switch name {
@@ -206,24 +161,23 @@ func hashedFields(s spec.Spec, ss *cron.SpecSchedule) []core.HashedField {
 	return out
 }
 
-// runnerRuns returns the next n runs go-cron's runner would fire: it steps
-// through Schedule.Next and drops a run only when it repeats the wall time of
-// the run kept just before it (see isDSTFallbackDuplicate). A nil loc means no
-// zone to judge repeats by, so the raw runs are returned.
+// runnerRuns returns the next n runs go-cron's scheduler would fire.
 func runnerRuns(sched cron.Schedule, now time.Time, n int, loc *time.Location) []time.Time {
-	if loc == nil {
-		return cron.NextN(sched, now, n)
-	}
 	runs := []time.Time{}
-	var lastKept time.Time
-	for t := now; len(runs) < n; {
-		t = sched.Next(t)
-		if t.IsZero() {
-			break
-		}
-		if !isDSTFallbackDuplicate(lastKept, t, loc) {
+	for t := sched.Next(now); len(runs) < n && !t.IsZero(); t = sched.Next(t) {
+		if !isFallBackRepeat(sched, t, loc) {
 			runs = append(runs, t)
-			lastKept = t
+		}
+	}
+	return runs
+}
+
+// ranBefore returns the last n runs go-cron's scheduler fired, newest first.
+func ranBefore(sched cron.Schedule, now time.Time, n int, loc *time.Location) []time.Time {
+	runs := []time.Time{}
+	for raw := cron.PrevN(sched, now, 1); len(runs) < n && len(raw) == 1; raw = cron.PrevN(sched, raw[0], 1) {
+		if !isFallBackRepeat(sched, raw[0], loc) {
+			runs = append(runs, raw[0])
 		}
 	}
 	return runs
@@ -387,9 +341,9 @@ func dstWarnings(ss *cron.SpecSchedule, now time.Time, listed []time.Time, loc *
 		}
 		wall, date := intended[0].Format("15:04"), intended[0].Format("2006-01-02")
 		if !gap {
-			times := "once"
-			if runnerFires(ss, tr.at.Add(-delta.Abs()), tr.at.Add(delta.Abs()), wall, loc) == 2 {
-				times = "twice"
+			times := "twice"
+			if second := tr.at.Add(intended[0].Sub(start)); isFallBackRepeat(ss, second, loc) {
+				times = "once"
 			}
 			out = append(out, core.Finding{Code: "dst_repeated",
 				Message: fmt.Sprintf("%s on %s happens twice in %s; it runs %s", wall, date, loc, times)})
@@ -416,37 +370,32 @@ func dstWarnings(ss *cron.SpecSchedule, now time.Time, listed []time.Time, loc *
 	return out
 }
 
-// runnerFires counts how often go-cron's runner fires the given wall time
-// (HH:MM) among the runs in [from, to), dropping fall-back duplicates.
-func runnerFires(sched cron.Schedule, from, to time.Time, wall string, loc *time.Location) int {
-	var last time.Time
-	n := 0
-	for t := sched.Next(from.Add(-time.Second)); !t.IsZero() && t.Before(to); t = sched.Next(t) {
-		if isDSTFallbackDuplicate(last, t, loc) {
-			continue
-		}
-		last = t
-		if t.In(loc).Format("15:04") == wall {
-			n++
-		}
+// isFallBackRepeat reports whether go-cron's scheduler skips the run at t,
+// because t repeats a wall time that already ran before the clocks went back.
+func isFallBackRepeat(sched cron.Schedule, t time.Time, loc *time.Location) bool {
+	ss, ok := sched.(*cron.SpecSchedule)
+	if !ok || loc == nil {
+		return false
 	}
-	return n
+	t = t.In(loc)
+	change, _ := t.ZoneBounds()
+	if change.IsZero() {
+		return false
+	}
+	_, before := change.Add(-time.Second).Zone()
+	_, after := change.Zone()
+	repeated := time.Duration(before-after) * time.Second
+	if repeated <= 0 || !t.Before(change.Add(repeated)) {
+		return false
+	}
+	naive := *ss
+	naive.Location = time.UTC
+	wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	return !fires(&naive, wall.Add(-repeated)) && !fires(&naive, wall.Add(repeated))
 }
 
-// isDSTFallbackDuplicate mirrors go-cron's isDSTFallBackDuplicate (cron.go):
-// next repeats the wall time of the run just fired, after the clocks went back.
-func isDSTFallbackDuplicate(prev, next time.Time, loc *time.Location) bool {
-	if prev.IsZero() || next.IsZero() {
-		return false
-	}
-	p, n := prev.In(loc), next.In(loc)
-	if p.Year() != n.Year() || p.Month() != n.Month() || p.Day() != n.Day() ||
-		p.Hour() != n.Hour() || p.Minute() != n.Minute() || p.Second() != n.Second() {
-		return false
-	}
-	_, pOff := p.Zone()
-	_, nOff := n.Zone()
-	return nOff < pOff
+func fires(sched cron.Schedule, t time.Time) bool {
+	return sched.Next(t.Add(-time.Second)).Equal(t)
 }
 
 type transition struct {
