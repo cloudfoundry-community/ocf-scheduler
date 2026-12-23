@@ -152,6 +152,24 @@ func main() {
 		log.Fatal(tag, fmt.Sprintf("invalid service broker configuration: %s", err.Error()))
 	}
 
+	// Set up the CF client before migrating the database: a certificate that
+	// cannot be verified then leaves the database as the last release had it.
+	log.Info(tag, "trying to instantiate a cf client")
+
+	cfg, err := cfConfig(cfEndpoint, clientID, clientSecret, skipSSLValidation)
+	if err != nil {
+		log.Fatal(tag, fmt.Sprintf("could not create cf config: %s", err.Error()))
+	}
+
+	rawClient, err := cfclient.New(cfg)
+	if err != nil {
+		log.Fatal(tag, fmt.Sprintf("could not instantiate cf client: %s", err.Error()))
+	}
+
+	cfClient := cf.NewRealCFClient(rawClient)
+
+	log.Info(tag, "got the cf client set up")
+
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
 		panic(fmt.Sprintf("could not open the database: %s", err.Error()))
@@ -184,22 +202,6 @@ func main() {
 		}
 		return fmt.Sprintf("Applied %s %s%s", count, phrase, plural)
 	}(n))
-
-	log.Info(tag, "trying to instantiate a cf client")
-
-	cfg, err := cfConfig(cfEndpoint, clientID, clientSecret, skipSSLValidation)
-	if err != nil {
-		log.Fatal(tag, fmt.Sprintf("could not create cf config: %s", err.Error()))
-	}
-
-	rawClient, err := cfclient.New(cfg)
-	if err != nil {
-		log.Fatal(tag, fmt.Sprintf("could not instantiate cf client: %s", err.Error()))
-	}
-
-	cfClient := cf.NewRealCFClient(rawClient)
-
-	log.Info(tag, "got the cf client set up")
 
 	log.Info(tag, "trying to acquire the desired number of workers")
 
