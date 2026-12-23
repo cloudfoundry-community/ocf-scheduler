@@ -2,9 +2,11 @@ package cf
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -195,16 +197,32 @@ func roleSpace(role *resource.Role) string {
 	return role.Relationships.Space.Data.GUID
 }
 
+// ownTransport hides an *http.Transport from go-uaa. On every request go-uaa
+// writes InsecureSkipVerify into any *http.Transport it can see, which by
+// default is http.DefaultTransport, the one the scheduled calls use. It has
+// to be a pointer: go-uaa asks whether the transport is nil by reflection.
+type ownTransport struct{ http.RoundTripper }
+
+// uaaTransport carries every token check, and only those.
+var uaaTransport = newUAATransport()
+
+func newUAATransport() *ownTransport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return &ownTransport{transport}
+}
+
 func uaaIdentity(bearer string) (*Identity, error) {
 	endpoint := os.Getenv("UAA_ENDPOINT")
 	if len(endpoint) == 0 {
 		return nil, fmt.Errorf("no UAA endpoint")
 	}
 
-	opts := make([]uaa.Option, 0)
-	opts = append(opts, uaa.WithSkipSSLValidation(true))
-
-	client, err := uaa.New(endpoint, uaa.WithToken(&oauth2.Token{AccessToken: bearer}), opts...)
+	client, err := uaa.New(
+		endpoint,
+		uaa.WithToken(&oauth2.Token{AccessToken: bearer}),
+		uaa.WithClient(&http.Client{Transport: uaaTransport}),
+	)
 	if err != nil {
 		return nil, err
 	}
