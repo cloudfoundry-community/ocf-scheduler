@@ -53,15 +53,19 @@ func Analyze(expression, key string, next, prev int, rules Rules, now time.Time)
 		Errors:       []core.Finding{},
 		Warnings:     []core.Finding{},
 	}
-	sched, err := cron.FullParser().WithHashKey(key).Parse(expression)
+	parser := cron.FullParser().WithHashKey(key)
+	sched, err := parser.Parse(expression)
 	if err != nil {
 		r.Errors = parseFindings(err)
-		r.Description, _ = spec.Describe(expression)
 		return Analysis{Result: r}
 	}
-	r.Description, _ = spec.Describe(expression)
-	r.DescriptionNote = spec.DescribeNote(expression)
 	fields, _ := spec.Fields(expression)
+	described := expression
+	if fields.Location != "" { // the result has the zone in Location
+		described = strings.TrimSpace(strings.TrimPrefix(expression, strings.Fields(expression)[0]))
+	}
+	r.Description, _ = parser.DescribeSpec(described)
+	r.DescriptionNote, _ = parser.DescribeSpecNote(described)
 	ss, isSpec := sched.(*cron.SpecSchedule)
 
 	// A schedule without CRON_TZ uses time.Local; report the zone of now instead.
@@ -302,9 +306,9 @@ func joinAnd(xs []string) string {
 //
 // The intended wall-clock runs come from a copy of the schedule in UTC, which
 // has no DST. What go-cron really does comes from the schedule itself,
-// stepping from the previous run as the scheduler loop does: it moves some
-// skipped runs (02:30 → 03:30 in America/Los_Angeles) and drops others
-// (30-minute and midnight transitions), so the message says which.
+// stepping from the previous run as the scheduler loop does: it moves most
+// skipped runs (02:30 → 03:30 in America/Los_Angeles) and drops one that the
+// schedule makes at the later time anyway, so the message says which.
 func dstWarnings(ss *cron.SpecSchedule, now time.Time, listed []time.Time, loc *time.Location) []core.Finding {
 	if ss.Hour&starBit != 0 || loc == nil {
 		return nil
@@ -366,6 +370,8 @@ func dstWarnings(ss *cron.SpecSchedule, now time.Time, listed []time.Time, loc *
 
 // isFallBackRepeat reports whether go-cron's scheduler skips the run at t,
 // because t repeats a wall time that already ran before the clocks went back.
+// It assumes that the first copy ran. A schedule that is loaded between the two
+// copies has not run the first, so go-cron runs the second.
 func isFallBackRepeat(sched cron.Schedule, t time.Time, loc *time.Location) bool {
 	ss, ok := sched.(*cron.SpecSchedule)
 	if !ok || loc == nil {

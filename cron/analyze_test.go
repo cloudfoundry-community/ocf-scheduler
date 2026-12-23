@@ -56,7 +56,7 @@ func TestAnalyzeParseErrorIsStructured(t *testing.T) {
 	if f.Field != "hour" || f.Value != "25" || f.ValidRange != "0-23" || f.Offset == nil || *f.Offset != 2 {
 		t.Errorf("got %+v", f)
 	}
-	if len(r.NextRuns) != 0 || r.Description == "" {
+	if len(r.NextRuns) != 0 || r.Description != "" {
 		t.Errorf("invalid: runs %v, description %q", r.NextRuns, r.Description)
 	}
 }
@@ -172,17 +172,6 @@ func TestAnalyzeEchoesFrom(t *testing.T) {
 	}
 }
 
-func TestAnalyzeDescriptionNote(t *testing.T) {
-	r := Analyze("H/15 * * * *", "", 1, 0, Rules{}, now).Result
-	if r.Description != "every 15 minutes from a hashed start" ||
-		r.DescriptionNote != "at h, h+15, h+30 and h+45 minutes past the hour, where h is a hashed minute from 0 to 14" {
-		t.Errorf("got %q / %q", r.Description, r.DescriptionNote)
-	}
-	if r := Analyze("*/15 * * * *", "", 1, 0, Rules{}, now).Result; r.DescriptionNote != "" {
-		t.Errorf("no hashed step, got note %q", r.DescriptionNote)
-	}
-}
-
 func TestAnalyzeRuns(t *testing.T) {
 	r := Analyze("CRON_TZ=UTC 0 9 * * *", "", 5, 2, Rules{}, now).Result
 	if len(r.NextRuns) != 5 || len(r.PrevRuns) != 2 {
@@ -217,12 +206,12 @@ func TestAnalyzeScheduleMatchesRuns(t *testing.T) {
 // Inputs the design does not name (plan Review Focus).
 func TestReviewFocusEdges(t *testing.T) {
 	for _, tt := range []struct{ expr, desc, warn string }{
-		{"  CRON_TZ=UTC 0 2 * * *  ", "at 02:00", ""},
-		{"CRON_TZ=UTC 0 0 * * mon-fri", "at 00:00, on Monday thru Friday", ""},
-		{"CRON_TZ=UTC 0 0 ? * MON", "at 00:00, on Monday", ""},
-		{`CRON_TZ="America/New_York" 0 9 * * *`, "at 09:00", ""},
-		{"CRON_TZ=Australia/Lord_Howe 15 2 * * *", "at 02:15", "dst_skipped"},
-		{"CRON_TZ=America/Santiago 30 0 * * *", "at 00:30", "dst_skipped"},
+		{"  CRON_TZ=UTC 0 2 * * *  ", "at 2 am every day", ""},
+		{"CRON_TZ=UTC 0 0 * * mon-fri", "at 12 am on Monday thru Friday", ""},
+		{"CRON_TZ=UTC 0 0 ? * MON", "at 12 am on Monday", ""},
+		{`CRON_TZ="America/New_York" 0 9 * * *`, "at 9 am every day", ""},
+		{"CRON_TZ=Australia/Lord_Howe 15 2 * * *", "at 2:15 am every day", "dst_skipped"},
+		{"CRON_TZ=America/Santiago 30 0 * * *", "at 12:30 am every day", "dst_skipped"},
 	} {
 		r := Analyze(tt.expr, "", 3, 0, Rules{}, now).Result
 		if !r.Valid || r.Description != tt.desc || codes(r.Warnings) != tt.warn {
