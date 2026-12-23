@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -137,5 +138,125 @@ func TestRunService_ExecuteVerifiesTheCertificate(t *testing.T) {
 
 	if reached || execution.State != "FAILED" || !strings.Contains(execution.Message, "certificate") {
 		t.Errorf("reached %v, state %q, message %q; want a failed run that names the certificate", reached, execution.State, execution.Message)
+	}
+}
+
+// A call carries its Authorization header, so it never follows a redirect
+// that would send the header without encryption.
+func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
+	var headers []string
+	plain := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		headers = append(headers, r.Header.Get("Authorization"))
+	}))
+	defer plain.Close()
+
+	secure := httptest.NewUnstartedServer(nil)
+	secure.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/down/":
+			target, _ := url.Parse(plain.URL)
+			target.User = url.UserPassword("admin", "hunter2")
+			http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
+		case "/moved/":
+			http.Redirect(w, r, "/new", http.StatusTemporaryRedirect)
+		case "/loop/":
+			target, _ := url.Parse("https://" + r.Host + "/loop/")
+			target.User = url.UserPassword("admin", "hunter2")
+			http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
+		case "/gone/":
+			http.Redirect(w, r, "https://127.0.0.1:1/cb?signature=hunter2", http.StatusTemporaryRedirect)
+		case "/malformed/":
+			w.Header().Set("Location", "https://admin:hunter2@bad host/")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		case "/new":
+			headers = append(headers, r.Header.Get("Authorization"))
+		}
+	})
+	secure.StartTLS()
+	defer secure.Close()
+
+	saved := http.DefaultTransport
+	http.DefaultTransport = secure.Client().Transport // trusts the test server
+	defer func() { http.DefaultTransport = saved }()
+
+	tests := []struct {
+		url, wantState, wantMessage string
+		wantHeaders                 int
+	}{
+		{url: secure.URL + "/down", wantState: "FAILED", wantMessage: "redirect from https to http"},
+		{url: secure.URL + "/moved", wantState: "SUCCEEDED", wantMessage: "POST success", wantHeaders: 1},
+		{url: secure.URL + "/loop", wantState: "FAILED", wantMessage: "stopped after 10 redirects"},
+		{url: secure.URL + "/gone", wantState: "FAILED", wantMessage: "after a redirect: dial tcp"},
+		{url: secure.URL + "/malformed", wantState: "FAILED", wantMessage: "malformed address"},
+		{url: plain.URL, wantState: "SUCCEEDED", wantMessage: "POST success", wantHeaders: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			headers = nil
+			services := &core.Services{Workers: inlineWorkers{}, Executions: mock.NewExecutionService(), Logger: logger.New()}
+			execution, err := services.Executions.Persist(&core.Execution{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			NewRunService().Execute(services, execution, &core.Call{GUID: "call-guid", URL: tt.url, AuthHeader: "bearer x"})
+
+			if execution.State != tt.wantState || !strings.Contains(execution.Message, tt.wantMessage) {
+				t.Errorf("state %q, message %q; want %s and %q", execution.State, execution.Message, tt.wantState, tt.wantMessage)
+			}
+			if strings.Contains(execution.Message, "hunter2") {
+				t.Errorf("message %q holds the password of the redirect", execution.Message)
+			}
+			if len(headers) != tt.wantHeaders || (len(headers) == 1 && headers[0] != "bearer x") {
+				t.Errorf("the header arrived as %q, want it %d time(s)", headers, tt.wantHeaders)
+			}
+		})
+	}
+}
+
+// recordingLog keeps the warnings.
+type recordingLog struct {
+	core.LogService
+	lines []string
+}
+
+func (l *recordingLog) Warn(_, message string) { l.lines = append(l.lines, message) }
+
+// What a call sends stays as it was: a POST without a body, to the path with
+// a slash at its end.
+func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = r.Method + " " + r.URL.String() + " " + r.Header.Get("Authorization") + " " + string(body)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer server.Close()
+
+	warnings := &recordingLog{LogService: logger.New()}
+	services := &core.Services{Workers: inlineWorkers{}, Executions: mock.NewExecutionService(), Logger: warnings}
+	for url, wantMessage := range map[string]string{
+		server.URL + "/a b":                "response status: 418",
+		"http://admin:hunter2@bad host":    "failed due to malformed URL",
+		"http://admin:hunter2@127.0.0.1:0": "connect",
+	} {
+		execution, err := services.Executions.Persist(&core.Execution{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		NewRunService().Execute(services, execution, &core.Call{GUID: "call-guid", URL: url, AuthHeader: "bearer x"})
+		if execution.State != "FAILED" || !strings.Contains(execution.Message, wantMessage) || strings.Contains(execution.Message, "hunter2") {
+			t.Errorf("%s: state %q, message %q; want FAILED and %q", url, execution.State, execution.Message, wantMessage)
+		}
+	}
+	if want := "POST /a%20b/ bearer x "; got != want {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+	logged := strings.Join(warnings.lines, "\n")
+	if strings.Contains(logged, "hunter2") || !strings.Contains(logged, "malformed URL") {
+		t.Errorf("logged %q, want a warning about the URL without its password", logged)
+	}
+	if n := strings.Count(logged, "does not use https"); n != 2 {
+		t.Errorf("logged %q, want a warning for each of the 2 calls sent without https, got %d", logged, n)
 	}
 }
