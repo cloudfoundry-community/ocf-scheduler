@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	// The embedded zone database is where time.LoadLocation turns when it
@@ -73,6 +74,30 @@ func parseMinInterval(raw string) (time.Duration, error) {
 	return d, nil
 }
 
+// parseSkipSSLValidation reads SCHEDULER_SKIP_SSL_VALIDATION, which is off
+// when empty.
+func parseSkipSSLValidation(raw string) (bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false, nil
+	}
+	skip, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("SCHEDULER_SKIP_SSL_VALIDATION must be true or false, got %q", raw)
+	}
+	return skip, nil
+}
+
+// cfConfig configures the CF client, which also asks UAA for the scheduler's
+// own token.
+func cfConfig(endpoint, clientID, clientSecret string, skipSSLValidation bool) (*cfconfig.Config, error) {
+	options := []cfconfig.Option{cfconfig.ClientCredentials(clientID, clientSecret)}
+	if skipSSLValidation {
+		options = append(options, cfconfig.SkipTLSValidation())
+	}
+	return cfconfig.New(endpoint, options...)
+}
+
 func main() {
 	log := logger.New()
 	tag := AppName
@@ -112,6 +137,14 @@ func main() {
 	uaaEndpoint := os.Getenv("UAA_ENDPOINT")
 	if len(uaaEndpoint) == 0 {
 		log.Fatal(tag, "UAA_ENDPOINT not set")
+	}
+
+	skipSSLValidation, err := parseSkipSSLValidation(os.Getenv("SCHEDULER_SKIP_SSL_VALIDATION"))
+	if err != nil {
+		log.Fatal(tag, err.Error())
+	}
+	if skipSSLValidation {
+		log.Warn(tag, "SCHEDULER_SKIP_SSL_VALIDATION is true: the certificates of the CF API and UAA are not verified")
 	}
 
 	brokerConfig, err := broker.ConfigFromEnv(os.Getenv)
@@ -154,11 +187,7 @@ func main() {
 
 	log.Info(tag, "trying to instantiate a cf client")
 
-	cfg, err := cfconfig.New(
-		cfEndpoint,
-		cfconfig.ClientCredentials(clientID, clientSecret),
-		cfconfig.SkipTLSValidation(),
-	)
+	cfg, err := cfConfig(cfEndpoint, clientID, clientSecret, skipSSLValidation)
 	if err != nil {
 		log.Fatal(tag, fmt.Sprintf("could not create cf config: %s", err.Error()))
 	}
@@ -204,7 +233,7 @@ func main() {
 		log.Info(tag, fmt.Sprintf("Timezone file loaded successfully with %d entries", len(cron.TimezonesSlice)))
 	}
 
-	auth := cf.NewAuthService(cfClient, log)
+	auth := cf.NewAuthService(cfClient, log, skipSSLValidation)
 	jobs := postgres.NewJobService(db)
 	calls := postgres.NewCallService(db)
 	info := cf.NewInfoService(cfClient)
