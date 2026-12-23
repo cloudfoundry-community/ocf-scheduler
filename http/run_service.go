@@ -26,6 +26,9 @@ var (
 var callClient = &http.Client{
 	Timeout: 20 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		// The client names the previous address here, and its query can hold
+		// a token.
+		req.Header.Del("Referer")
 		if req.URL.Scheme != "https" && via[len(via)-1].URL.Scheme == "https" {
 			return errors.New("refused a redirect from https to http")
 		}
@@ -94,10 +97,10 @@ func (service *RunService) Execute(services *core.Services, execution *core.Exec
 	})
 }
 
-// post sends an empty POST to the scheme, host, and path of target, with a
-// slash after the path, and reports any response other than a 2xx as an error.
+// post sends an empty POST to the scheme, host, path, and query of target, with
+// a slash after the path, and reports any response other than a 2xx as an error.
 func post(target *url.URL, authHeader string) error {
-	address := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path + "/"}
+	address := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path + "/", RawQuery: target.RawQuery}
 
 	request, err := http.NewRequest(http.MethodPost, address.String(), nil)
 	if err != nil {
@@ -107,10 +110,15 @@ func post(target *url.URL, authHeader string) error {
 
 	response, err := callClient.Do(request)
 	if err != nil {
-		// The address of a redirect can hold a password or a signature.
+		// The address of a redirect can hold a password or a signature, and
+		// the call's own query can hold a token.
 		var failed *url.Error
-		if errors.As(err, &failed) && failed.URL != address.String() {
-			return fmt.Errorf("after a redirect: %w", failed.Err)
+		if errors.As(err, &failed) {
+			if failed.URL != address.String() {
+				return fmt.Errorf("after a redirect: %w", failed.Err)
+			}
+			address.RawQuery = ""
+			failed.URL = address.String()
 		}
 		if strings.Contains(err.Error(), "failed to parse Location header") {
 			return errors.New("redirected to a malformed address")

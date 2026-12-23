@@ -145,6 +145,7 @@ func TestRunService_ExecuteVerifiesTheCertificate(t *testing.T) {
 // that would send the header without encryption.
 func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
 	var headers []string
+	var referer string
 	plain := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		headers = append(headers, r.Header.Get("Authorization"))
 	}))
@@ -170,6 +171,7 @@ func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		case "/new":
 			headers = append(headers, r.Header.Get("Authorization"))
+			referer = r.Header.Get("Referer")
 		}
 	})
 	secure.StartTLS()
@@ -184,7 +186,7 @@ func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
 		wantHeaders                 int
 	}{
 		{url: secure.URL + "/down", wantState: "FAILED", wantMessage: "redirect from https to http"},
-		{url: secure.URL + "/moved", wantState: "SUCCEEDED", wantMessage: "POST success", wantHeaders: 1},
+		{url: secure.URL + "/moved?token=hunter2", wantState: "SUCCEEDED", wantMessage: "POST success", wantHeaders: 1},
 		{url: secure.URL + "/loop", wantState: "FAILED", wantMessage: "stopped after 10 redirects"},
 		{url: secure.URL + "/gone", wantState: "FAILED", wantMessage: "after a redirect: dial tcp"},
 		{url: secure.URL + "/malformed", wantState: "FAILED", wantMessage: "malformed address"},
@@ -192,7 +194,7 @@ func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.url, func(t *testing.T) {
-			headers = nil
+			headers, referer = nil, ""
 			services := &core.Services{Workers: inlineWorkers{}, Executions: mock.NewExecutionService(), Logger: logger.New()}
 			execution, err := services.Executions.Persist(&core.Execution{})
 			if err != nil {
@@ -206,6 +208,9 @@ func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
 			}
 			if strings.Contains(execution.Message, "hunter2") {
 				t.Errorf("message %q holds the password of the redirect", execution.Message)
+			}
+			if referer != "" {
+				t.Errorf("the redirect's target was told the call's address, %q", referer)
 			}
 			if len(headers) != tt.wantHeaders || (len(headers) == 1 && headers[0] != "bearer x") {
 				t.Errorf("the header arrived as %q, want it %d time(s)", headers, tt.wantHeaders)
@@ -222,8 +227,8 @@ type recordingLog struct {
 
 func (l *recordingLog) Warn(_, message string) { l.lines = append(l.lines, message) }
 
-// What a call sends stays as it was: a POST without a body, to the path with
-// a slash at its end.
+// A call sends a POST without a body, to the path with a slash at its end and
+// the query as written. The query can hold a token, so no message repeats it.
 func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
 	var got string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -236,9 +241,9 @@ func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
 	warnings := &recordingLog{LogService: logger.New()}
 	services := &core.Services{Workers: inlineWorkers{}, Executions: mock.NewExecutionService(), Logger: warnings}
 	for url, wantMessage := range map[string]string{
-		server.URL + "/a b":                "response status: 418",
-		"http://admin:hunter2@bad host":    "failed due to malformed URL",
-		"http://admin:hunter2@127.0.0.1:0": "connect",
+		server.URL + "/a b?job=5&at=%2Fx+y":                  "response status: 418",
+		"http://admin:hunter2@bad host":                      "failed due to malformed URL",
+		"http://admin:hunter2@127.0.0.1:0/run?token=hunter2": "connect",
 	} {
 		execution, err := services.Executions.Persist(&core.Execution{})
 		if err != nil {
@@ -249,7 +254,7 @@ func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
 			t.Errorf("%s: state %q, message %q; want FAILED and %q", url, execution.State, execution.Message, wantMessage)
 		}
 	}
-	if want := "POST /a%20b/ bearer x "; got != want {
+	if want := "POST /a%20b/?job=5&at=%2Fx+y bearer x "; got != want {
 		t.Errorf("sent %q, want %q", got, want)
 	}
 	logged := strings.Join(warnings.lines, "\n")
