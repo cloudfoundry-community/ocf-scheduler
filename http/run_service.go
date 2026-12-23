@@ -97,10 +97,10 @@ func (service *RunService) Execute(services *core.Services, execution *core.Exec
 	})
 }
 
-// post sends an empty POST to the scheme, host, path, and query of target, with
-// a slash after the path, and reports any response other than a 2xx as an error.
+// post sends an empty POST to target, without the user name and password it can
+// hold, and reports any response other than a 2xx as an error.
 func post(target *url.URL, authHeader string) error {
-	address := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path + "/", RawQuery: target.RawQuery}
+	address := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path, RawPath: target.RawPath, RawQuery: target.RawQuery}
 
 	request, err := http.NewRequest(http.MethodPost, address.String(), nil)
 	if err != nil {

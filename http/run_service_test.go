@@ -154,19 +154,19 @@ func TestRunService_ExecuteRefusesARedirectToHTTP(t *testing.T) {
 	secure := httptest.NewUnstartedServer(nil)
 	secure.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/down/":
+		case "/down":
 			target, _ := url.Parse(plain.URL)
 			target.User = url.UserPassword("admin", "hunter2")
 			http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
-		case "/moved/":
+		case "/moved":
 			http.Redirect(w, r, "/new", http.StatusTemporaryRedirect)
-		case "/loop/":
-			target, _ := url.Parse("https://" + r.Host + "/loop/")
+		case "/loop":
+			target, _ := url.Parse("https://" + r.Host + "/loop")
 			target.User = url.UserPassword("admin", "hunter2")
 			http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
-		case "/gone/":
+		case "/gone":
 			http.Redirect(w, r, "https://127.0.0.1:1/cb?signature=hunter2", http.StatusTemporaryRedirect)
-		case "/malformed/":
+		case "/malformed":
 			w.Header().Set("Location", "https://admin:hunter2@bad host/")
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		case "/new":
@@ -227,8 +227,8 @@ type recordingLog struct {
 
 func (l *recordingLog) Warn(_, message string) { l.lines = append(l.lines, message) }
 
-// A call sends a POST without a body, to the path with a slash at its end and
-// the query as written. The query can hold a token, so no message repeats it.
+// A call sends a POST without a body, to the path and the query as written. The
+// query can hold a token, so no message repeats it.
 func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
 	var got string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +241,7 @@ func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
 	warnings := &recordingLog{LogService: logger.New()}
 	services := &core.Services{Workers: inlineWorkers{}, Executions: mock.NewExecutionService(), Logger: warnings}
 	for url, wantMessage := range map[string]string{
-		server.URL + "/a b?job=5&at=%2Fx+y":                  "response status: 418",
+		server.URL + "/a%2Fb%20c?job=5&at=%2Fx+y":            "response status: 418",
 		"http://admin:hunter2@bad host":                      "failed due to malformed URL",
 		"http://admin:hunter2@127.0.0.1:0/run?token=hunter2": "connect",
 	} {
@@ -254,7 +254,7 @@ func TestRunService_ExecuteSendsTheRequest(t *testing.T) {
 			t.Errorf("%s: state %q, message %q; want FAILED and %q", url, execution.State, execution.Message, wantMessage)
 		}
 	}
-	if want := "POST /a%20b/?job=5&at=%2Fx+y bearer x "; got != want {
+	if want := "POST /a%2Fb%20c?job=5&at=%2Fx+y bearer x "; got != want {
 		t.Errorf("sent %q, want %q", got, want)
 	}
 	logged := strings.Join(warnings.lines, "\n")
