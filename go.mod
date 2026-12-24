@@ -1,6 +1,6 @@
 module github.com/cloudfoundry-community/ocf-scheduler
 
-go 1.26.7
+go 1.26.12
 
 require (
 	github.com/cloudfoundry-community/go-uaa v0.5.4
