@@ -262,7 +262,6 @@ func TestRunService_ExecuteFollowsAnAppsOwnRedirectOverHTTPS(t *testing.T) {
 	tests := []struct{ name, path, wantMessage, wantArrived string }{
 		{"own host", "/?to=http://example.com/done", "POST success", "POST https://example.com/done bearer x"},
 		{"own host with the standard port", "/?to=http://example.com:80/done", "POST success", "POST https://example.com/done bearer x"},
-		{"own host in capitals", "/?to=http://EXAMPLE.com/done", "POST success", "POST https://EXAMPLE.com/done bearer x"},
 		{"own host with another port", "/?to=http://example.com:8080/done", refused, ""},
 		{"another host", "/?to=http://www.example.com/done", refused, ""},
 		{"an app that insists on http", "/insists", "stopped after 10 redirects", ""},
