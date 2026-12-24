@@ -162,7 +162,7 @@ release-$(1)/$(2)-$(PROJECT):
 	@echo "Building $$(PROJECT) executables version $$(SEMVER_VERSION) for $(1) $(2) ..."
 	@CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build -o $$(RELEASE_EXECUTABLE_DIR) $$(RELEASE_GO_LDFLAGS) "./cmd/tzlist/..." "./cmd/scheduler/..."
 	@echo "Generate $$(PROJECT) digests ..."
-	@scripts/shait "$$(RELEASE_EXECUTABLE_DIR)" sha1 sha256
+	@scripts/shait "$$(RELEASE_EXECUTABLE_DIR)" sha256
 
 endef
 
@@ -216,7 +216,7 @@ release-workdir: distclean
 			grep "cmd/$$cmd=" $$platdir/importcfg.link | head -1 | cut -d= -f2 > $$platdir/main_archive && \
 			rm -rf "$$workpath"; \
 		done && \
-		scripts/shait "$$outdir" sha1 sha256 && \
+		scripts/shait "$$outdir" sha256 && \
 		(cd $(RELEASE_ROOT) && tar -czf "$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz" "$$os-$$arch-$(SEMVER_VERSION)"); \
 	done && \
 	echo "Archiving workdir..." && \
@@ -251,7 +251,7 @@ relink:
 				-o $$outdir/$$cmd \
 				$$main_a); \
 		done && \
-		scripts/shait "$$outdir" sha1 sha256 && \
+		scripts/shait "$$outdir" sha256 && \
 		(cd $(RELEASE_ROOT) && tar -czf "$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz" "$$os-$$arch-$(SEMVER_VERSION)"); \
 	done && \
 	rm -rf $$WORKDIR_BASE

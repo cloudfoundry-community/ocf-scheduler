@@ -220,7 +220,7 @@ These are computed internally and not intended for direct override:
 |---|---|---|
 | `is_not_number` | Function | Strips digits from a string; used to validate that version components are numeric |
 | `distbuild` | Macro | Creates a release directory for a given OS/ARCH combination under `RELEASE_ROOT` |
-| `build-target` | Macro | Cross-compiles binaries for a specific OS/ARCH and generates SHA1/SHA256 digests via `scripts/shait` |
+| `build-target` | Macro | Cross-compiles binaries for a specific OS/ARCH and generates SHA-256 digests via `scripts/shait` |
 | `package-target` | Macro | Creates a tar.gz package for a specific OS/ARCH release directory |
 
 ### Version Auto-Detection
@@ -284,7 +284,7 @@ make release
 ```
 
 Builds for all target platforms (`linux/amd64`, `linux/arm64`, `darwin/amd64`,
-`darwin/arm64`), generates SHA1/SHA256 digests, and creates tar.gz packages under
+`darwin/arm64`), generates SHA-256 digests, and creates tar.gz packages under
 the `releases/` directory.
 
 To build a specific version as a release:
