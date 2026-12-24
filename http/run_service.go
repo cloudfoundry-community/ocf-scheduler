@@ -21,16 +21,23 @@ var (
 )
 
 // callClient sends the scheduled calls. A call carries its Authorization
-// header, so the client refuses a redirect from https to http: it would send
-// the header without encryption.
+// header, so the client never goes from https to http, which would send the
+// header without encryption.
 var callClient = &http.Client{
 	Timeout: 20 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		// The client names the previous address here, and its query can hold
 		// a token.
 		req.Header.Del("Referer")
-		if req.URL.Scheme != "https" && via[len(via)-1].URL.Scheme == "https" {
-			return errors.New("refused a redirect from https to http")
+		if from := via[len(via)-1].URL; from.Scheme == "https" && req.URL.Scheme != "https" {
+			// The router ends TLS and hands an app plain http, so an app can
+			// name its own address with http. The router serves it over https.
+			port := req.URL.Port()
+			if !strings.EqualFold(req.URL.Hostname(), from.Hostname()) || (port != "" && port != "80") {
+				return errors.New("refused a redirect from https to http")
+			}
+			req.URL.Scheme = "https"
+			req.URL.Host = strings.TrimSuffix(req.URL.Host, ":80")
 		}
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")

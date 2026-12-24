@@ -542,7 +542,7 @@ A caller may act on a job, call, or schedule only in a space where they hold the
 
 A call sends an empty `POST` to its `url` as written, query string included. Only a user name and password in the `url` are left out.
 
-A call's `auth_header` is stored and sent when the call runs, but no response ever returns it, not even to the call's owner or to an admin. A call follows redirects, except one from `https` to `http`, which would send the header without encryption: that run fails. A call to an `http` URL still runs, and each run logs a warning.
+A call's `auth_header` is stored and sent when the call runs, but no response ever returns it, not even to the call's owner or to an admin. A call follows redirects, but never from `https` to `http`, which would send the header without encryption. When an app redirects an `https` call to `http` on its own host and the standard port, the call follows over `https`. A redirect to `http` on any other host or port fails the run. A call to an `http` URL still runs, and each run logs a warning.
 
 ### Request Bodies
 
