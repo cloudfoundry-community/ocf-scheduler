@@ -1,0 +1,30 @@
+# snippets.sha256 — vendored-snippet lifecycle manifest
+# origin: norman-abramovitz/GNUMakefile-Snippets
+# tree: snippets/
+
+# file: changelog-assemble.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+5d8ddaaaf16caec3eb76246822dc61df38d2fa60745529590b3c4e94f99c20e7  changelog-assemble.sh
+# file: changelog-deps.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+dcb7c3264fb9e7a21830cb8cf82c29a39d8d7abf46326cb0c7044ce24cc5cd31  changelog-deps.sh
+# file: changelog-new.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+a8f68a5cb4f4262d2a11f986a18371c109c4f0bafed8fd0f06d293d73616ea9b  changelog-new.sh
+# file: changelog.mk  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+54920ac4c755e57bb08682fdec0d9feacd3069c276557e4286ab0a96e63efc6c  changelog.mk
+# file: snippets-fetch.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+f8b799bdc19ce88c91460a6ca3aed7ee899efa7e25ba4b4c42647968b3060e86  snippets-fetch.sh
+# file: snippets-lib.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+b80d81edfc3ec2ed86fbba647feef721933efd59784124d0e0445856981966ca  snippets-lib.sh
+# file: snippets-manifest.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+63ddd40fd404883f8e07f3d43d17e8aeaff5959432de9f03b83dbf4dfdb5e119  snippets-manifest.sh
+# file: snippets-merge.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+6e5d717c75069c71c5f0c9bb7d6459c5c31fcaa06d86e3591e93c7836a073b0b  snippets-merge.sh
+# file: snippets-patch.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+a9b527a155cc3889ddae95f0192273815ae35c020dd8d43c29ab4e2ec495c66a  snippets-patch.sh
+# file: snippets-pin.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+3a6723a771a5564d2dacee604b26aaad0d0bcd638ba8bd7038a86154ed729951  snippets-pin.sh
+# file: snippets-report.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+c93b18869f15232636940ea09358e381870332fcce3d38de7e9661463f8f5f1d  snippets-report.sh
+# file: snippets-status.sh  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+75bb5752b7793f4829bc7247decc01948e76363692bb693654abfc91d99db9a3  snippets-status.sh
+# file: snippets.mk  rev: 1e90305c5e78f7eabad3f6976c14d569d910444e  tag: v-0.4.0  vendored: 2027-01-01
+381117f589cff8c2e13bdf03dbfa224f1d3ec28168c8d990ba6c9064259ebbc6  snippets.mk
