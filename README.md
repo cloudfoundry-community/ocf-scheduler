@@ -65,7 +65,7 @@ which either creates a CF task via the CF API or makes an HTTP call to the confi
 
 ### Prerequisites
 
-- Go 1.25+ (see `go.mod`)
+- Go 1.27.5 or later (see `go.mod`)
 
 - PostgreSQL
 
@@ -318,7 +318,7 @@ The catalog offers one service, `scheduler`, with one free plan, `standard`. The
 
 ### How the broker behaves
 
-Every request must carry `X-Broker-API-Version` 2.13 or later. A request without it, or with an older version, gets `412 Precondition Failed` before its credentials are checked. A request with the wrong credentials gets `401 Unauthorized`. The broker credentials open only `/v2`, and the scheduler API still wants a UAA token.
+Every request must carry `X-Broker-API-Version` 2.13 or later. A request without it gets `400 Bad Request`, and one with an older version gets `412 Precondition Failed`, both before its credentials are checked. A request with the wrong credentials gets `401 Unauthorized`. The broker credentials open only `/v2`, and the scheduler API still wants a UAA token.
 
 - Creating a service instance turns the scheduler on for the instance's space. A space holds only one instance, so a second `cf create-service` in the same space gets `409 Conflict`. When Cloud Controller no longer knows the space's existing instance, which happens after `cf purge-service-instance`, the broker replaces it as if it had been deleted.
 
