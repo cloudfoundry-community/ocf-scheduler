@@ -255,3 +255,10 @@ relink:
 		(cd $(RELEASE_ROOT) && tar -czf "$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz" "$$os-$$arch-$(SEMVER_VERSION)"); \
 	done && \
 	rm -rf $$WORKDIR_BASE
+
+# Release notes: each pull request adds one file with 'make changelog-new', and
+# 'make changelog-assemble' prints them all as the notes for the next release.
+# The files in mk/snippets are copies; 'make snippets-status' compares them
+# with their source.
+include mk/snippets/snippets.mk
+include mk/snippets/changelog.mk
