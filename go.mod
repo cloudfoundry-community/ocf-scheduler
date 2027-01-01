@@ -1,13 +1,13 @@
 module github.com/cloudfoundry-community/ocf-scheduler
 
-go 1.26.12
+go 1.27.5
 
 require (
 	github.com/cloudfoundry-community/go-uaa v0.5.4
 	github.com/cloudfoundry/go-cfclient/v3 v3.1.0
 	github.com/ess/hype v1.1.5
 	github.com/ess/testscope v1.0.0
-	github.com/fivetwenty-io/osbapi/v2 v2.0.6
+	github.com/fivetwenty-io/osbapi/v2 v2.17.1
 	github.com/gammazero/workerpool v1.3.0
 	github.com/google/uuid v1.6.0
 	github.com/labstack/echo/v4 v4.16.6

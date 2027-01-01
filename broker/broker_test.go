@@ -314,15 +314,18 @@ func TestCatalog(t *testing.T) {
 func TestBrokerAPIVersionIsRequired(t *testing.T) {
 	f := newFixture(t)
 
-	for name, options := range map[string][]option{
-		"missing":                     {withoutVersion()},
-		"too old":                     {withVersion("2.12")},
-		"missing with no auth":        {withoutVersion(), withoutAuth()},
-		"too old with a bad password": {withVersion("2.11"), withAuth(brokerUser, "wrong")},
+	for name, tc := range map[string]struct {
+		options []option
+		want    int
+	}{
+		"missing":                     {[]option{withoutVersion()}, nethttp.StatusBadRequest},
+		"too old":                     {[]option{withVersion("2.12")}, nethttp.StatusPreconditionFailed},
+		"missing with no auth":        {[]option{withoutVersion(), withoutAuth()}, nethttp.StatusBadRequest},
+		"too old with a bad password": {[]option{withVersion("2.11"), withAuth(brokerUser, "wrong")}, nethttp.StatusPreconditionFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := f.do(nethttp.MethodGet, "/v2/catalog", "", options...)
-			expectStatus(t, name, rec, nethttp.StatusPreconditionFailed)
+			rec := f.do(nethttp.MethodGet, "/v2/catalog", "", tc.options...)
+			expectStatus(t, name, rec, tc.want)
 		})
 	}
 
@@ -330,7 +333,7 @@ func TestBrokerAPIVersionIsRequired(t *testing.T) {
 		t.Fatal("nothing should have been provisioned")
 	}
 	rec := f.provision("instance-1", "space-a", withoutVersion())
-	expectStatus(t, "provision without a version", rec, nethttp.StatusPreconditionFailed)
+	expectStatus(t, "provision without a version", rec, nethttp.StatusBadRequest)
 	if f.instances.Count() != 0 {
 		t.Error("a request without a version must not provision")
 	}
