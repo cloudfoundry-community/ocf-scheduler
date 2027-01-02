@@ -265,3 +265,7 @@ relink:
 # with their source.
 include mk/snippets/snippets.mk
 include mk/snippets/changelog.mk
+
+# 'make security' runs these scanners. gosec is a target of its own: 'make gosec'.
+SECURITY_SCANS := govulncheck trivy gitleaks
+include mk/snippets/security.mk
