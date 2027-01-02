@@ -4,7 +4,7 @@ platform: linux
 image_resource:
   type: registry-image
   source:
-    repository: registry.ops.scalecf.net/genesis-community/concourse-go
+    repository: genesiscommunity/concourse-go
     tag: latest
 
 inputs:
