@@ -169,6 +169,7 @@ make clean        # Remove built executables
 | `release` | Cross-compile for all target platforms and create tar.gz packages |
 | `test` | Run the test suite via `scripts/blanket` |
 | `vet` | Run `go vet` on all packages |
+| `security` | Scan the dependencies for known vulnerabilities and the history for secrets |
 | `clean` | Remove built executables (`./tzlist`, `./scheduler`) |
 | `distclean` | Remove all release directories and packages (includes `clean`) |
 | `distbuild` | Create release directory structure for all targets |
