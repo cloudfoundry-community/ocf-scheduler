@@ -97,6 +97,14 @@ else
   done
 fi
 
+# The archives hold a checksum for each program. These are for the archives.
+(cd "${RELEASE_ROOT}/artifacts"
+ for f in *.tar.gz; do
+   sha1sum   "$f" > "$f.sha1"
+   sha256sum "$f" > "$f.sha256"
+ done
+ sha256sum -c ./*.sha256)
+
 header "Release Notes for v${VERSION}"
 header="$(sed -i -e '1{w /dev/stdout' -e 'd}' "${RELEASE_NOTES_PATH}")"
 re="^<\!--- Release Notes for v${VERSION} -- Do not move --->$"
