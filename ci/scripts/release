@@ -91,19 +91,20 @@ if [[ -n "$PRERELEASE" ]] ; then
       [[ -f "$f" ]] && cp "$f" "${RELEASE_ROOT}/artifacts/"
     done
   done
+  # The build job stores only the archives, so write their checksums again.
+  (cd "${RELEASE_ROOT}/artifacts"
+   for f in *.tar.gz; do
+     openssl sha1   -r "$f" > "$f.sha1"
+     openssl sha256 -r "$f" > "$f.sha256"
+   done)
 else
-  for f in ${REPO_ROOT}/builds/${APP_NAME}-*.tar.gz; do
+  for f in ${REPO_ROOT}/builds/${APP_NAME}-*.tar.gz*; do
     [[ -f "$f" ]] && cp "$f" "${RELEASE_ROOT}/artifacts/"
   done
 fi
 
-# The archives hold a checksum for each program. These are for the archives.
-(cd "${RELEASE_ROOT}/artifacts"
- for f in *.tar.gz; do
-   sha1sum   "$f" > "$f.sha1"
-   sha256sum "$f" > "$f.sha256"
- done
- sha256sum -c ./*.sha256)
+header "Checking the archives against their checksum files"
+(cd "${RELEASE_ROOT}/artifacts" && sha1sum -c ./*.sha1 && sha256sum -c ./*.sha256)
 
 header "Release Notes for v${VERSION}"
 header="$(sed -i -e '1{w /dev/stdout' -e 'd}' "${RELEASE_NOTES_PATH}")"
