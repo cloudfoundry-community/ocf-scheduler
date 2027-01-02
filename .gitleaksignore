@@ -1,7 +1,0 @@
-# ci/scripts/release-notes names a variable here, it holds no secret.
-15a92b7a7d93b50a504a67ce7cb25d1ca8fad850:ci/scripts/release-notes:curl-auth-user:165
-15a92b7a7d93b50a504a67ce7cb25d1ca8fad850:ci/scripts/release-notes:curl-auth-user:177
-15a92b7a7d93b50a504a67ce7cb25d1ca8fad850:ci/scripts/release-notes:curl-auth-user:190
-b0a765523f42ccf548d44eee59948aea5e1237a0:ci/scripts/release-notes:curl-auth-user:165
-b0a765523f42ccf548d44eee59948aea5e1237a0:ci/scripts/release-notes:curl-auth-user:177
-b0a765523f42ccf548d44eee59948aea5e1237a0:ci/scripts/release-notes:curl-auth-user:190
