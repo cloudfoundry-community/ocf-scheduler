@@ -268,4 +268,6 @@ include mk/snippets/changelog.mk
 
 # 'make security' runs these scanners. gosec is a target of its own: 'make gosec'.
 SECURITY_SCANS := govulncheck trivy gitleaks
+# Without this trivy only prints what it finds.
+export TRIVY_EXIT_CODE := 1
 include mk/snippets/security.mk
