@@ -1,7 +1,6 @@
 #!/usr/bin/env perl
 use warnings;
 use strict;
-use YAML qw(Load LoadFile);
 use JSON::PP qw(decode_json);
 use File::Find;
 use FindBin;
@@ -209,7 +208,9 @@ sub calculate_software_updates {
 	my $last_release_releases = get_releases($last_path);
 
 	printf STDERR "  - checking ci/upstream.yml for more details...\n";
-	my $upstream = LoadFile($FindBin::Bin."/../upstream.yml");
+	# Loaded here because not every CI image has the YAML module.
+	require YAML;
+	my $upstream = YAML::LoadFile($FindBin::Bin."/../upstream.yml");
 	my $sections = $upstream->{sections} || [];
 	my $default_section = (map {$_->{name}} grep {$_->{default}} @$sections)[0] || '-';
 	delete $upstream->{sections};
