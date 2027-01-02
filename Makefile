@@ -151,6 +151,9 @@ distclean: clean
 test:
 	./scripts/blanket
 
+vet:
+	go vet ./...
+
 define build-target
 release-$(1)/$(2)-$(PROJECT): RELEASE_BUILD_DIR:=$(1)-$(2)-$(SEMVER_VERSION)
 
