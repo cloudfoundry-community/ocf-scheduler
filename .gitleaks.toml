@@ -1,0 +1,11 @@
+# The default rules, plus one thing they do not know: $ENV{NAME} is how Perl
+# names an environment variable. It holds no secret.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "curl-auth-user"
+[[rules.allowlists]]
+description = "Perl environment variable as the whole user or password"
+regexTarget = "secret"
+regexes = ['''^["']?\$ENV\{\w+\}:(\$ENV\{\w+\})?["']?$''']
