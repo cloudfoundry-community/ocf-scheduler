@@ -146,7 +146,7 @@ clean:
 # Cleans release files
 distclean: clean
 	@echo "Cleaning ${RELEASE_ROOT} directories..."
-	@ rm -rf ${RELEASE_ROOT} ${APP_NAME}-*.tar.gz
+	@ rm -rf ${RELEASE_ROOT} ${APP_NAME}-*.tar.gz*
 
 test:
 	./scripts/blanket
@@ -173,7 +173,7 @@ package-$(1)/$(2)-$(PROJECT): RELEASE_BUILD_DIR:=$(1)-$(2)-$(SEMVER_VERSION)
 
 package-$(1)/$(2)-$(PROJECT):
 	@echo "Packaging $$(PROJECT) for $$(RELEASE_BUILD_DIR) ..."
-	@(cd $(RELEASE_ROOT); tar -z -c -f "${APP_NAME}-$$(RELEASE_BUILD_DIR).tar.gz" "$$(RELEASE_BUILD_DIR)")
+	@scripts/package "$(RELEASE_ROOT)/$$(RELEASE_BUILD_DIR)" "$(RELEASE_ROOT)/${APP_NAME}-$$(RELEASE_BUILD_DIR).tar.gz"
 
 endef
 
@@ -217,7 +217,7 @@ release-workdir: distclean
 			rm -rf "$$workpath"; \
 		done && \
 		scripts/shait "$$outdir" sha1 sha256 && \
-		(cd $(RELEASE_ROOT) && tar -czf "$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz" "$$os-$$arch-$(SEMVER_VERSION)"); \
+		scripts/package "$$outdir" "$(RELEASE_ROOT)/$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz"; \
 	done && \
 	echo "Archiving workdir..." && \
 	tar -czf $(RELEASE_ROOT)/$(APP_NAME)-workdir-$(SEMVER_VERSION).tar.gz -C $$WORKDIR_BASE . && \
@@ -252,7 +252,7 @@ relink:
 				$$main_a); \
 		done && \
 		scripts/shait "$$outdir" sha1 sha256 && \
-		(cd $(RELEASE_ROOT) && tar -czf "$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz" "$$os-$$arch-$(SEMVER_VERSION)"); \
+		scripts/package "$$outdir" "$(RELEASE_ROOT)/$(APP_NAME)-$$os-$$arch-$(SEMVER_VERSION).tar.gz"; \
 	done && \
 	rm -rf $$WORKDIR_BASE
 

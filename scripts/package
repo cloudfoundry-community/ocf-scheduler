@@ -1,0 +1,15 @@
+#!/bin/bash
+# package <directory> <archive.tar.gz>: pack the directory, and write the
+# archive's .sha1 and .sha256 files beside it.
+set -eu
+
+dir="$1"
+archive="$2"
+
+tar -czf "$archive" -C "$(dirname "$dir")" "$(basename "$dir")"
+
+# Run beside the archive, so the files name it without a path.
+cd "$(dirname "$archive")"
+name="$(basename "$archive")"
+openssl sha1   -r "$name" > "$name.sha1"
+openssl sha256 -r "$name" > "$name.sha256"

@@ -58,7 +58,7 @@ which either creates a CF task via the CF API or makes an HTTP call to the confi
 | `workflows/` | Business logic workflows |
 | `mock/` | Mock implementations for testing |
 | `features/` | Integration/feature tests |
-| `scripts/` | Utility scripts (`blanket` test runner, `shait` digest generator) |
+| `scripts/` | Utility scripts (`blanket` test runner, `shait` digest generator, `package` archive builder) |
 | `ci/` | Concourse CI pipeline configuration, tasks, and scripts |
 
 ## Getting Started
@@ -221,7 +221,7 @@ These are computed internally and not intended for direct override:
 | `is_not_number` | Function | Strips digits from a string; used to validate that version components are numeric |
 | `distbuild` | Macro | Creates a release directory for a given OS/ARCH combination under `RELEASE_ROOT` |
 | `build-target` | Macro | Cross-compiles binaries for a specific OS/ARCH and generates SHA-1 and SHA-256 digests via `scripts/shait` |
-| `package-target` | Macro | Creates a tar.gz package for a specific OS/ARCH release directory |
+| `package-target` | Macro | Creates a tar.gz package for a specific OS/ARCH release directory, with its `.sha1` and `.sha256` files, via `scripts/package` |
 
 ### Version Auto-Detection
 
